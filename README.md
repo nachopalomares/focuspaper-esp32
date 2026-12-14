@@ -1,61 +1,63 @@
 # FocusPaper — Heltec Wireless Paper / Pala Reader (ESP32-S3 · 2.13" e-Paper)
 
-Compañero minimalista de estudio y concentración para **Heltec Wireless Paper (ESP32-S3FN8)** / **Pala Reader** (`250 × 122`, **1 solo botón físico `PRG`**, batería de **1500 mAh** con *deep sleep* de **~20 µA** y varios meses de autonomía) + **simulador nativo en C++/SDL2 para macOS**.
+**English** | [Español](README.es.md)
 
-## Características principales
-* **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tus próximos exámenes/entregas, tu progreso del día y **frases inteligentes** (frases de presión cuando llevas `0` sesiones hoy o rompiste tu racha; frases de disciplina y empuje en cuanto arrancas).
-* **Tipografía 1-bit optimizada para e-Ink:** fuentes bitmap proporcionales **Verdana 10 pt y 12 pt** con *hinting* monocromo nativo (trazos uniformes de 1 píxel, descendentes reales y UTF-8 español completo) en un framebuffer exacto de **3.904 bytes**.
-* **Modos de enfoque:**
-  * **Pomodoro configurable en el propio dispositivo** (*Enfoque, Descanso corto, Descanso largo, Ciclos y Perfil*).
-  * **Arranque rápido 5 min** (regla de los 5 min para romper la pereza, con extensión directa a bloque completo o Flowtime).
-  * **Modo Flowtime** (cronómetro libre hacia arriba con cálculo automático de descanso proporcional `1/5`).
-  * **Pantalla anti-abandono (`¿TE RINDES YA?`)** con registro de abandonos en estadísticas.
-* **Sincronización con Apple Calendar (`.ics` / `webcal://`):** descarga tus exámenes y entregas futuras desde iCloud en ~4 s de Wi-Fi (cada madrugada a las 04:00 AM o manualmente con **`3x`**).
-* **Portal Web Local con QR escaneable:** servidor HTTP embebido sin nube ni dependencias externas para gestionar perfiles, tareas, entregas, frases (tono *presión* o *motivación*), estadísticas en CSV y backup JSON.
+Minimalist, distraction-free study & focus companion for **Heltec Wireless Paper (ESP32-S3FN8)** / **Pala Reader** (`250 × 122`, **single physical `PRG` button**, **1500 mAh** battery with **~20 µA** deep sleep and months of autonomy) + **native C++/SDL2 simulator for macOS**.
 
----
-
-## Controles de 1 solo botón (`PRG` · GPIO 0)
-
-Regla universal en todas las pantallas:
-* **`1x` (un pulso):** navegar / bajar / cambiar valor / pausar.
-* **`L` (pulso alargado · 0.75 s):** entrar / confirmar / empezar.
-* **`2x` (doble clic):** **siempre salir / volver atrás**.
-* **`3x` (triple clic):** sincronizar **Apple Calendar (`.ics`)** desde *Exámenes y entregas* o *Inicio*.
+## Key Features
+* **Clock-free minimalist Home screen:** 3 clean zones focused exclusively on your upcoming exam/deadline, daily progress, and **adaptive quotes** (tough reality-check quotes when you are at `0` sessions today or broke your streak; motivational/discipline quotes once you get moving).
+* **Crisp 1-bit e-Ink typography:** proportional **Verdana 10 pt & 12 pt** bitmap fonts rendered with native monochrome hinting (uniform 1-pixel strokes, true descenders, full UTF-8 Spanish/Latin support) in an exact **3,904-byte** 1-bit framebuffer.
+* **Focus modes:**
+  * **On-device configurable Pomodoro** (*Focus, Short Break, Long Break, Cycles, and Profile*).
+  * **5-Minute Quick Start** (5-minute rule to break procrastination, seamlessly extending into a full block or Flowtime).
+  * **Flowtime Mode** (free count-up timer with automatic proportional `1/5` break calculation).
+  * **Anti-abandon friction screen** with daily/total abandonment tracking.
+* **Apple Calendar (`.ics` / `webcal://`) sync:** fetches upcoming exams and deadlines from an iCloud public calendar over HTTPS in ~4 s of Wi-Fi (automatically at 04:00 AM or manually via **`3x`**).
+* **Local Web Portal with scannable QR code:** offline embedded HTTP server with zero cloud or external dependencies to manage profiles, tasks, deadlines, quotes (*tough* vs *motivate* tone), CSV export, and 1-click JSON backup.
 
 ---
 
-## 1. Simulador nativo en macOS
+## Single-Button Controls (`PRG` · GPIO 0)
 
-Requisitos: `clang++` y `SDL2` (`brew install sdl2`).
+Universal rule across every screen:
+* **`1x` (short press):** navigate / scroll / adjust value / pause.
+* **`L` (long press · 0.75 s):** enter / confirm / start.
+* **`2x` (double click):** **always back / exit**.
+* **`3x` (triple click):** sync **Apple Calendar (`.ics`)** from *Deadlines* or *Home*.
+
+---
+
+## 1. Native macOS Simulator
+
+Requirements: `clang++` and `SDL2` (`brew install sdl2`).
 
 ```bash
-make run     # Compila y lanza el simulador 250x122 (escala 3x) + servidor web local
-make test    # Ejecuta la suite de tests unitarios
+make run     # Build and launch the 250x122 simulator (3x scale) + local web server
+make test    # Run the unit test suite
 ```
 
-Atajos en el simulador:
-* **`Espacio`** / clic en **`PRG`**: botón físico (`1x`, `2x`, `3x`, mantener `0.75 s`) + tarjetas directas clicables.
-* **`W`**: abrir/cerrar Portal Web Local (`http://localhost:8080`).
-* **`N`**: probar sincronización NTP + Apple Calendar (`.ics`).
-* **`1` / `5` / `D` / `0`**: adelantar reloj `+1 min` / `+5 min` / `+1 día` / volver a fecha real.
-* **`S`**: guardar captura exacta `250 × 122` en `data/screenshot.bmp`.
+Simulator shortcuts:
+* **`Space`** / click **`PRG`**: physical button (`1x`, `2x`, `3x`, hold `0.75 s`) + direct clickable gesture cards.
+* **`W`**: toggle Local Web Portal (`http://localhost:8080`).
+* **`N`**: trigger NTP + Apple Calendar (`.ics`) sync.
+* **`1` / `5` / `D` / `0`**: fast-forward simulated clock `+1 min` / `+5 min` / `+1 day` / reset to real time.
+* **`S`**: save exact `250 × 122` BMP screenshot to `data/screenshot.bmp`.
 
 ---
 
-## 2. Flashear en Heltec Wireless Paper / Pala Reader
+## 2. Flashing to Heltec Wireless Paper / Pala Reader
 
-1. Copia `data/config.example.json` a `data/config.json` (o configúralo después desde el Portal Web en modo AP `FocusPaper-Setup`).
-2. Instala [PlatformIO](https://platformio.org/) (`brew install platformio` o extensión de VS Code).
-3. Conecta la placa por USB-C (si está en *deep sleep*, mantén pulsado `PRG` al conectar) y flashea:
+1. Copy `data/config.example.json` to `data/config.json` (or configure everything from the Local Web Portal in AP mode `FocusPaper-Setup`).
+2. Install [PlatformIO](https://platformio.org/) (`brew install platformio` or VS Code extension).
+3. Connect the board over USB-C (if in deep sleep, hold `PRG` while plugging in USB-C) and flash:
 
 ```bash
 pio run -e heltec_wp_v12 -t upload
 pio run -e heltec_wp_v12 -t uploadfs
 ```
-*(Si tu placa es revisión V1.1, usa `-e heltec_wp_v11`.)*
+*(If your board is hardware revision V1.1, use `-e heltec_wp_v11`.)*
 
-### Pinout (`src/config_pins.h`)
-* **e-Paper 2.13" (SPI):** `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7`, `Vext=45` (activo en LOW)
-* **Botón único:** `PRG=0` (activo en LOW, wakeup `EXT0`)
-* **Batería:** `ADC_CTRL=19` (activo en LOW), `BAT_ADC=20` (ADC2, leído solo con Wi-Fi apagado)
+### Hardware Pinout (`src/config_pins.h`)
+* **2.13" e-Paper (SPI):** `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7`, `Vext=45` (active LOW)
+* **User button:** `PRG=0` (active LOW, `EXT0` deep-sleep wakeup)
+* **Battery sense:** `ADC_CTRL=19` (active LOW), `BAT_ADC=20` (ADC2, sampled only while Wi-Fi is OFF)
