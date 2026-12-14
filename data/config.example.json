@@ -1,0 +1,18 @@
+{
+  "active_profile_idx": 0,
+  "daily_goal_sessions": 6,
+  "idle_refresh_min": 30,
+  "web_timeout_min": 5,
+  "quote_mode": 0,
+  "nightly_sync_enabled": true,
+  "nightly_sync_hour": 4,
+  "ical_url": "",
+  "wifi_ssid": "",
+  "wifi_password": "",
+  "profiles": [
+    {"name":"Clásico","focus_min":25,"short_break_min":5,"long_break_min":15,"cycles_before_long":4},
+    {"name":"Profundo","focus_min":50,"short_break_min":10,"long_break_min":20,"cycles_before_long":3},
+    {"name":"Maratón","focus_min":90,"short_break_min":20,"long_break_min":30,"cycles_before_long":2},
+    {"name":"Sprint","focus_min":15,"short_break_min":3,"long_break_min":10,"cycles_before_long":4}
+  ]
+}

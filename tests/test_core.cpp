@@ -1,0 +1,179 @@
+#include "core/app_controller.h"
+#include "core/ics_parser.h"
+#include "core/storage.h"
+#include "ui/canvas_1bit.h"
+#include "ui/qr_tiny.h"
+#include "ui/ui_renderer.h"
+#include "web/web_api.h"
+
+#include <cassert>
+#include <iostream>
+#include <map>
+
+class MockHAL : public IPlatformHAL {
+public:
+    uint64_t epoch = 1765735200ULL;
+    DateTime dt{2026, 12, 14, 19, 45, 0, 0};
+    SensorData sensors{90, 4.08f, false, true};
+    std::map<std::string, std::string> files;
+    int flush_count = 0;
+    int full_flushes = 0;
+    int nightly_syncs = 0;
+    bool web_on = false;
+    PowerHint last_hint = PowerHint::DEEP_SLEEP;
+    uint32_t last_wakeup = 0;
+
+    void display_flush(const uint8_t*, bool full_refresh) override {
+        flush_count++;
+        if (full_refresh) full_flushes++;
+    }
+    DateTime get_datetime() override { return dt; }
+    uint64_t get_epoch_seconds() override { return epoch; }
+    SensorData read_sensors() override { return sensors; }
+    bool read_file(const std::string& name, std::string& out) override {
+        auto it = files.find(name);
+        if (it == files.end()) return false;
+        out = it->second;
+        return true;
+    }
+    bool write_file(const std::string& name, const std::string& content) override {
+        files[name] = content;
+        return true;
+    }
+    NetworkInfo start_web_portal() override {
+        web_on = true;
+        return {true, true, "FocusPaper-Setup", "192.168.4.1", "http://192.168.4.1"};
+    }
+    void stop_web_portal() override { web_on = false; }
+    NetworkInfo get_network_info() override {
+        return {web_on, true, "FocusPaper-Setup", "192.168.4.1", "http://192.168.4.1"};
+    }
+    bool run_nightly_sync(const std::string&, const std::string&,
+                          const std::string& ical_url, std::string& out_ics) override {
+        nightly_syncs++;
+        if (!ical_url.empty()) {
+            out_ics =
+                "BEGIN:VCALENDAR\r\n"
+                "BEGIN:VEVENT\r\n"
+                "DTSTART;VALUE=DATE:20261210\r\n"
+                "SUMMARY:Evento pasado\r\n"
+                "END:VEVENT\r\n"
+                "BEGIN:VEVENT\r\n"
+                "DTSTART;TZID=Europe/Madrid:20261229T090000\r\n"
+                "SUMMARY:Entrega Final\\, Parte 2\r\n"
+                "END:VEVENT\r\n"
+                "BEGIN:VEVENT\r\n"
+                "DTSTART:20261220T080000Z\r\n"
+                "SUMMARY:Examen de \r\n"
+                " Sistemas\r\n"
+                "END:VEVENT\r\n"
+                "END:VCALENDAR\r\n";
+        }
+        return true;
+    }
+    void set_power_hint(PowerHint h, uint32_t w) override { last_hint = h; last_wakeup = w; }
+};
+
+int main() {
+    MockHAL hal;
+    AppController app(hal);
+    Canvas1Bit canvas;
+
+    // 1. Init: clock-free IDLE (30m refresh) + TOUGH quote when 0 sessions today
+    app.init(false);
+    assert(app.state().screen == ScreenMode::IDLE);
+    assert(app.config().idle_refresh_min == 30);
+    assert(app.active_quote().tone == QuoteTone::TOUGH);
+    UiRenderer::render(app, canvas);
+
+    // 2. Menu -> 5-min Warmup (idx 1) -> finishes -> WARMUP_DONE -> L extends to full block!
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU
+    assert(app.state().screen == ScreenMode::MENU);
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // idx 1 = Arranque 5 min
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // Enter warmup
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    assert(app.state().is_warmup == true);
+    assert(app.state().remaining_seconds == 5 * 60);
+    UiRenderer::render(app, canvas);
+
+    hal.epoch += 5 * 60 + 1;
+    app.tick();
+    assert(app.state().screen == ScreenMode::WARMUP_DONE);
+    assert(app.today_sessions() == 1 && app.today_minutes() == 5);
+    UiRenderer::render(app, canvas);
+
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS}); // Extend +20m
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    assert(app.state().is_warmup == false);
+    assert(app.state().remaining_seconds == 20 * 60);
+
+    // 3. Anti-abandon confirmation: 2x opens CONFIRM_ABANDON; 1x goes back to focus; 2x -> L records abandon!
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+    assert(app.state().screen == ScreenMode::CONFIRM_ABANDON);
+    UiRenderer::render(app, canvas);
+
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // Stay focused!
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    assert(app.today_abandoned() == 0);
+
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // Try again
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});   // Confirm give up
+    assert(app.state().screen == ScreenMode::IDLE);
+    assert(app.today_abandoned() == 1);
+    assert(app.stats().total_abandoned == 1);
+    assert(app.active_quote().tone == QuoteTone::TOUGH); // Tough quote after giving up!
+
+    // 4. Flowtime count-up -> proportional break -> MOTIVATE quote
+    app.start_flowtime(0);
+    hal.epoch += 35 * 60;
+    app.tick();
+    assert(app.flowtime_suggested_break_min() == 7);
+    UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+    assert(app.state().remaining_seconds == 7 * 60);
+    assert(app.active_quote().tone == QuoteTone::MOTIVATE);
+
+    // 5. Effective streak resets to 0 & streak_broken() == true if >= 2 days skipped
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // IDLE
+    assert(app.effective_streak_days() == 1);
+    assert(app.streak_broken() == false);
+
+    hal.dt.day = 17; // +3 days skipped without studying
+    hal.dt.weekday = 3;
+    hal.epoch += 31 * 60;
+    app.tick();
+    assert(app.effective_streak_days() == 0);
+    assert(app.streak_broken() == true);
+    UiRenderer::render(app, canvas);
+
+    // 6. QR code generator encodes local URL cleanly (Version 2, 25x25)
+    TinyQR::Matrix qr;
+    assert(TinyQR::encode("http://192.168.4.1", qr));
+    assert(qr.size == 25);
+    assert(qr.get(0, 0) == true && qr.get(6, 0) == true && qr.get(0, 6) == true); // Finder corners
+
+    // 7. Web mode renders QR cleanly
+    app.toggle_web_portal();
+    assert(app.state().screen == ScreenMode::WEB_CONFIG);
+    UiRenderer::render(app, canvas);
+    app.toggle_web_portal();
+
+    // 8. Apple iCloud .ics parser + webcal:// normalization + 3x triple-click sync on Deadlines!
+    assert(IcsParser::normalize_url("webcal://example.com/calendar.ics") ==
+           "https://example.com/calendar.ics");
+    AppConfig c = app.config();
+    c.ical_url = "webcal://example.com/calendar.ics";
+    app.update_config(c);
+    app.mutable_state().screen = ScreenMode::DEADLINES;
+    int syncs_before = hal.nightly_syncs;
+    app.on_button({ButtonId::PRG, ButtonGesture::TRIPLE_PRESS});
+    assert(hal.nightly_syncs == syncs_before + 1);
+    assert(app.deadlines().size() == 2); // Past event (Dec 10) filtered out!
+    assert(app.deadlines()[0].title == "Examen de Sistemas"); // Folded line unfolded & sorted first!
+    assert(app.deadlines()[0].target_day_key == 20261220);
+    assert(app.deadlines()[1].title == "Entrega Final, Parte 2"); // Escaped comma unescaped!
+
+    std::cout << "[OK] All FocusPaper tests (Warmup 5m, Anti-Abandon, Streak, QR, iCloud .ics, 1x/L/2x) passed!\n";
+    return 0;
+}

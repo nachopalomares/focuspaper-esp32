@@ -1,0 +1,610 @@
+#include "ui/ui_renderer.h"
+#include "ui/qr_tiny.h"
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+namespace {
+
+constexpr int W = DisplaySpec::WIDTH; // 250
+
+void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& right_mid,
+                  const SensorData& s, bool inverted) {
+    if (inverted) {
+        c.fill_rect(0, 0, W, 16, Canvas1Bit::BLACK);
+    } else {
+        c.draw_hline(0, 15, W, Canvas1Bit::BLACK);
+    }
+    bool fg = inverted ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+    c.draw_text(6, 2, left, FontStyle::UI_BOLD, fg);
+    if (!right_mid.empty()) {
+        c.draw_text_right(220, 2, right_mid, FontStyle::UI, fg);
+    }
+    c.draw_battery_icon(226, 3, s.battery_pct, s.usb_powered, fg);
+}
+
+void draw_dotted_vline(Canvas1Bit& c, int x, int y, int h, int step = 3) {
+    for (int i = 0; i < h; i += step) c.set_pixel(x, y + i, Canvas1Bit::BLACK);
+}
+
+void draw_scrollbar(Canvas1Bit& c, int x, int y, int h, int total, int visible, int start_idx) {
+    if (total <= visible || total <= 0) return;
+    c.draw_rect(x, y, 4, h, Canvas1Bit::BLACK);
+    int thumb_h = std::max(14, (h * visible) / total);
+    int max_start = total - visible;
+    int thumb_y = y + ((h - thumb_h) * start_idx) / std::max(1, max_start);
+    c.fill_rect(x + 1, thumb_y, 2, thumb_h, Canvas1Bit::BLACK);
+}
+
+// Shown ONLY on screens with non-standard 1x / L actions (2x is always Back/Exit, never repeated)
+void draw_special_dock(Canvas1Bit& c, const std::string& a1, const std::string& aL) {
+    c.draw_hline(0, 104, W, Canvas1Bit::BLACK);
+    auto draw_chip = [&](int x, const char* key, const std::string& label) {
+        int kw = c.measure_text_width(key, FontStyle::UI_BOLD) + 6;
+        c.fill_round_rect(x, 106, kw, 14, 2, Canvas1Bit::BLACK);
+        c.draw_text(x + 3, 106, key, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text(x + kw + 5, 107, label, FontStyle::UI, Canvas1Bit::BLACK);
+    };
+    draw_chip(12,  "1x", a1);
+    draw_chip(132, "L",  aL);
+}
+
+void render_idle(const AppController& app, Canvas1Bit& c) {
+    const auto& prof = app.config().current_profile();
+    int today_s = app.today_sessions();
+    int streak = app.effective_streak_days();
+    bool zero_today = (today_s == 0);
+
+    // Top bar: urgency & progress (inverted black when 0 sessions today)
+    int days_left = -1;
+    const DeadlineItem* dl = app.nearest_deadline(days_left);
+    char left_hdr[44];
+    if (zero_today && app.streak_broken()) {
+        std::snprintf(left_hdr, sizeof(left_hdr), "RACHA ROTA · 0 min hoy");
+    } else if (dl) {
+        std::string stitle = dl->title;
+        if (stitle.size() > 16) stitle = stitle.substr(0, 16);
+        if (days_left == 0)      std::snprintf(left_hdr, sizeof(left_hdr), "%s · ¡HOY!", stitle.c_str());
+        else if (days_left == 1) std::snprintf(left_hdr, sizeof(left_hdr), "%s · Mañana", stitle.c_str());
+        else                     std::snprintf(left_hdr, sizeof(left_hdr), "%s · %dd", stitle.c_str(), days_left);
+    } else if (zero_today) {
+        std::snprintf(left_hdr, sizeof(left_hdr), "SIN EMPEZAR HOY");
+    } else {
+        std::snprintf(left_hdr, sizeof(left_hdr), "Racha %dd · %d min hoy", streak, app.today_minutes());
+    }
+
+    char right_hdr[16];
+    std::snprintf(right_hdr, sizeof(right_hdr), "%d/%d", today_s, app.config().daily_goal_sessions);
+    draw_top_bar(c, left_hdr, right_hdr, app.last_sensors(), zero_today);
+
+    // Full open paper canvas (y=18..102) — no bottom dock clutter!
+    const auto& q = app.active_quote();
+    std::string quoted = "“" + q.text + "”";
+    int est_w = c.measure_text_width(quoted, FontStyle::QUOTE);
+    int approx_lines = std::max(1, std::min(4, (est_w + 225) / 226));
+    bool show_author = !q.author.empty() && q.author != "Realidad" && q.author != "Sin excusas";
+    int block_h = approx_lines * 16 + (show_author ? 13 : 0);
+    int qy = 22 + std::max(0, (74 - block_h) / 2);
+
+    int drawn_lines = c.draw_text_wrapped(10, qy, W - 20, 4, 16, quoted, FontStyle::QUOTE, true, Canvas1Bit::BLACK);
+    if (show_author) {
+        int ay = std::min(88, qy + drawn_lines * 16 + 2);
+        c.draw_text_right(W - 12, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    // Quiet next-task strip at very bottom (y=104..120)
+    c.draw_dotted_hline(10, 102, W - 20, 4, Canvas1Bit::BLACK);
+    const TaskItem* t = app.active_task();
+    char dur_tag[16];
+    std::snprintf(dur_tag, sizeof(dur_tag), "%dm", prof.focus_min);
+    if (t && !t->done) {
+        c.draw_text_wrapped(10, 106, 198, 1, 12, "> " + t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(10, 106, "> Sesión libre de enfoque", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+    c.draw_text_right(W - 10, 106, dur_tag, FontStyle::UI, Canvas1Bit::BLACK);
+}
+
+void render_menu(const AppController& app, Canvas1Bit& c) {
+    int sel = app.state().menu_idx;
+    char cnt[12];
+    std::snprintf(cnt, sizeof(cnt), "%d/%d", sel + 1, AppController::MENU_ITEM_COUNT);
+    draw_top_bar(c, "MENÚ PRINCIPAL", cnt, app.last_sensors(), false);
+
+    const auto& prof = app.config().current_profile();
+    char b_pomo[16], b_tasks[16], b_dl[16], b_stats[16];
+    std::snprintf(b_pomo, sizeof(b_pomo), "%d/%d", prof.focus_min, prof.short_break_min);
+    int done_t = 0;
+    for (const auto& t : app.tasks()) if (t.done) done_t++;
+    std::snprintf(b_tasks, sizeof(b_tasks), "%d/%zu", done_t, app.tasks().size());
+    int dleft = -1;
+    app.nearest_deadline(dleft);
+    if (dleft >= 0) std::snprintf(b_dl, sizeof(b_dl), "%dd", dleft);
+    else            std::snprintf(b_dl, sizeof(b_dl), "%zu", app.deadlines().size());
+    std::snprintf(b_stats, sizeof(b_stats), "R:%dd", app.effective_streak_days());
+
+    struct MenuRow { const char* label; const char* badge; };
+    MenuRow rows[AppController::MENU_ITEM_COUNT] = {
+        {"Iniciar Pomodoro",      b_pomo},
+        {"Arranque rápido 5 min", "5m!"},
+        {"Modo Flowtime (libre)", "00+"},
+        {"Tareas de hoy",         b_tasks},
+        {"Ajustar Pomodoro",      "Edit"},
+        {"Exámenes y entregas",   b_dl},
+        {"Estadísticas y racha",  b_stats},
+        {"Portal Web Wi-Fi",      "QR"},
+        {"Volver a Inicio",       "Home"}
+    };
+
+    // 5 visible rows using full height (standard 1x/L/2x -> no bottom dock needed!)
+    const int visible = 5;
+    int start = 0;
+    if (sel >= visible) start = sel - visible + 1;
+
+    int y = 20;
+    for (int i = start; i < AppController::MENU_ITEM_COUNT && i < start + visible; ++i) {
+        bool is_sel = (i == sel);
+        if (is_sel) c.fill_round_rect(6, y, 232, 18, 2, Canvas1Bit::BLACK);
+        else        c.draw_round_rect(6, y, 232, 18, 2, Canvas1Bit::BLACK);
+
+        bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+        c.draw_text(12, y + 3, rows[i].label, FontStyle::UI, fg);
+        c.draw_text_right(232, y + 3, rows[i].badge, FontStyle::UI, fg);
+        y += 20;
+    }
+
+    draw_scrollbar(c, 242, 20, 98, AppController::MENU_ITEM_COUNT, visible, start);
+}
+
+void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
+    const auto& st = app.state();
+    const auto& prof = app.config().current_profile();
+
+    char hdr[32];
+    if (st.is_warmup) {
+        std::snprintf(hdr, sizeof(hdr), "%s", paused ? "ARRANQUE · PAUSA" : "ARRANQUE 5 MIN");
+    } else {
+        std::snprintf(hdr, sizeof(hdr), "%s %d/%d",
+                      paused ? "EN PAUSA" : "ENFOQUE",
+                      st.current_cycle, prof.cycles_before_long);
+    }
+    char prof_tag[20];
+    if (st.is_warmup) std::snprintf(prof_tag, sizeof(prof_tag), "Sin excusas");
+    else              std::snprintf(prof_tag, sizeof(prof_tag), "%s %d/%d",
+                                    prof.name.c_str(), prof.focus_min, prof.short_break_min);
+    draw_top_bar(c, hdr, prof_tag, app.last_sensors(), !paused);
+
+    int rem_min = (st.remaining_seconds + 59) / 60;
+    if (rem_min < 0) rem_min = 0;
+    char num_buf[8];
+    std::snprintf(num_buf, sizeof(num_buf), "%02d", rem_min);
+
+    if (rem_min >= 100) c.draw_big_string_centered(52, 23, num_buf, 20, 42, 4, 4, Canvas1Bit::BLACK);
+    else                c.draw_big_string_centered(52, 23, num_buf, 24, 44, 5, 6, Canvas1Bit::BLACK);
+
+    if (paused) {
+        c.fill_round_rect(18, 72, 68, 15, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(52, 73, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+    } else {
+        c.draw_text_centered(52, 72, "minutos", FontStyle::UI, Canvas1Bit::BLACK);
+        int total_c = st.is_warmup ? 1 : std::min(8, std::max(1, prof.cycles_before_long));
+        int dots_w = total_c * 10 - 4;
+        int dx = 52 - dots_w / 2;
+        for (int i = 1; i <= total_c; ++i) {
+            if (i <= st.current_cycle) c.fill_round_rect(dx, 88, 6, 6, 1, Canvas1Bit::BLACK);
+            else                       c.draw_round_rect(dx, 88, 6, 6, 1, Canvas1Bit::BLACK);
+            dx += 10;
+        }
+    }
+
+    float elapsed_ratio = 0.0f;
+    if (st.total_block_seconds > 0) {
+        elapsed_ratio = 1.0f - (static_cast<float>(st.remaining_seconds) /
+                                static_cast<float>(st.total_block_seconds));
+    }
+    c.draw_progress_bar(108, 22, 106, 11, elapsed_ratio, Canvas1Bit::BLACK);
+    char pct_buf[8];
+    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", static_cast<int>(elapsed_ratio * 100.0f + 0.5f));
+    c.draw_text_right(244, 22, pct_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    c.draw_round_rect(108, 39, 136, 59, 2, Canvas1Bit::BLACK);
+    c.draw_text(114, 43, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    const TaskItem* task = app.active_task();
+    if (task) {
+        c.draw_text_wrapped(114, 57, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(114, 60, "Sesión libre", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    if (paused) draw_special_dock(c, "Cambiar perfil", "Reanudar");
+    else        draw_special_dock(c, "Pausar",         "Tarea hecha");
+}
+
+void render_confirm_abandon(const AppController& app, Canvas1Bit& c) {
+    int rem_min = (app.state().remaining_seconds + 59) / 60;
+    if (rem_min < 1) rem_min = 1;
+    char rem_tag[20];
+    std::snprintf(rem_tag, sizeof(rem_tag), "Quedan %dm", rem_min);
+    draw_top_bar(c, "¿TE RINDES YA?", rem_tag, app.last_sensors(), true);
+
+    char msg[120];
+    std::snprintf(msg, sizeof(msg),
+                  "Solo faltan %d min para terminar. Si abandonas quedará registrado.",
+                  rem_min);
+    c.draw_text_wrapped(10, 24, W - 20, 3, 15, msg, FontStyle::QUOTE, true, Canvas1Bit::BLACK);
+
+    char ab_buf[40];
+    std::snprintf(ab_buf, sizeof(ab_buf), "Abandonos hoy: %d · Total: %d",
+                  app.today_abandoned(), app.stats().total_abandoned);
+    c.draw_round_rect(26, 77, W - 52, 18, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 80, ab_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    draw_special_dock(c, "Seguir estudiando", "Rendirme");
+}
+
+void render_warmup_done(const AppController& app, Canvas1Bit& c) {
+    const auto& p = app.config().current_profile();
+    int ext_min = (p.focus_min > 5) ? (p.focus_min - 5) : p.focus_min;
+    draw_top_bar(c, "¡PEREZA ROTA! +5m", "Buen inicio", app.last_sensors(), true);
+
+    c.draw_text_centered(W / 2, 24, "Ya llevas 5 minutos enfocado.", FontStyle::QUOTE, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 43, "Lo más difícil ya está hecho.", FontStyle::UI, Canvas1Bit::BLACK);
+
+    char cta[44];
+    std::snprintf(cta, sizeof(cta), "Seguir +%d min (bloque completo)", ext_min);
+    c.fill_round_rect(18, 64, W - 36, 24, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 70, cta, FontStyle::UI, Canvas1Bit::WHITE);
+
+    char l_lbl[16];
+    std::snprintf(l_lbl, sizeof(l_lbl), "Seguir +%dm", ext_min);
+    draw_special_dock(c, "Flowtime", l_lbl);
+}
+
+void render_flowtime(const AppController& app, Canvas1Bit& c, bool paused) {
+    const auto& st = app.state();
+    int elapsed_min = st.flow_elapsed_seconds / 60;
+    int sug_break = app.flowtime_suggested_break_min();
+
+    char hdr[28];
+    std::snprintf(hdr, sizeof(hdr), "%s", paused ? "FLOWTIME · PAUSA" : "MODO FLOWTIME");
+    char today_tag[24];
+    std::snprintf(today_tag, sizeof(today_tag), "Hoy %d/%d · %dm",
+                  app.today_sessions(), app.config().daily_goal_sessions,
+                  app.today_minutes() + elapsed_min);
+    draw_top_bar(c, hdr, today_tag, app.last_sensors(), !paused);
+
+    char num_buf[8];
+    std::snprintf(num_buf, sizeof(num_buf), "%02d", elapsed_min);
+    if (elapsed_min >= 100) c.draw_big_string_centered(52, 23, num_buf, 20, 42, 4, 4, Canvas1Bit::BLACK);
+    else                    c.draw_big_string_centered(52, 23, num_buf, 24, 44, 5, 6, Canvas1Bit::BLACK);
+
+    if (paused) {
+        c.fill_round_rect(18, 72, 68, 15, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(52, 73, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+    } else {
+        c.draw_text_centered(52, 71, "min enfocado", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_round_rect(14, 85, 76, 14, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(52, 86, "Sin límite", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    c.fill_round_rect(108, 20, 136, 16, 2, Canvas1Bit::BLACK);
+    char sug_buf[32];
+    std::snprintf(sug_buf, sizeof(sug_buf), "Descanso (1/5): %d min", sug_break);
+    c.draw_text_centered(176, 22, sug_buf, FontStyle::UI, Canvas1Bit::WHITE);
+
+    c.draw_round_rect(108, 41, 136, 58, 2, Canvas1Bit::BLACK);
+    c.draw_text(114, 45, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    const TaskItem* task = app.active_task();
+    if (task) {
+        c.draw_text_wrapped(114, 59, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(114, 62, "Flujo libre", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    draw_special_dock(c, paused ? "Reanudar" : "Pausar", "Ir a descanso");
+}
+
+void render_break(const AppController& app, Canvas1Bit& c) {
+    const auto& st = app.state();
+    int rem_min = (st.remaining_seconds + 59) / 60;
+    if (rem_min < 0) rem_min = 0;
+
+    char hdr[32];
+    std::snprintf(hdr, sizeof(hdr), "%s · %d min",
+                  st.is_long_break ? "DESC. LARGO" : "DESCANSO", rem_min);
+    char right_hdr[20];
+    std::snprintf(right_hdr, sizeof(right_hdr), "Hoy %d/%d",
+                  app.today_sessions(), app.config().daily_goal_sessions);
+    draw_top_bar(c, hdr, right_hdr, app.last_sensors(), false);
+
+    std::string badge = st.just_completed_block ? "¡COMPLETADO!" : "RESPIRA";
+    c.fill_round_rect(6, 21, 86, 16, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(49, 23, badge, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+
+    char num_buf[8];
+    std::snprintf(num_buf, sizeof(num_buf), "%02d", rem_min);
+    c.draw_big_string_centered(49, 43, num_buf, 16, 28, 4, 4, Canvas1Bit::BLACK);
+    c.draw_text_centered(49, 73, "min descanso", FontStyle::UI, Canvas1Bit::BLACK);
+
+    float elapsed_ratio = 0.0f;
+    if (st.total_block_seconds > 0) {
+        elapsed_ratio = 1.0f - (static_cast<float>(st.remaining_seconds) /
+                                static_cast<float>(st.total_block_seconds));
+    }
+    c.draw_progress_bar(6, 88, 86, 10, elapsed_ratio, Canvas1Bit::BLACK);
+
+    draw_dotted_vline(c, 98, 20, 80, 3);
+
+    const auto& q = app.active_quote();
+    std::string quoted = "“" + q.text + "”";
+    int lines = c.draw_text_wrapped(104, 21, 140, 4, 15, quoted, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
+    if (!q.author.empty()) {
+        int ay = std::min(88, 21 + lines * 15 + 2);
+        c.draw_text_right(244, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    draw_special_dock(c, "Otra frase", "Saltar y estudiar");
+}
+
+void render_tasks(const AppController& app, Canvas1Bit& c) {
+    const auto& tasks = app.tasks();
+    int done_cnt = 0;
+    for (const auto& t : tasks) if (t.done) done_cnt++;
+
+    char cnt[16];
+    std::snprintf(cnt, sizeof(cnt), "%d/%zu hechas", done_cnt, tasks.size());
+    draw_top_bar(c, "TAREAS DE HOY", cnt, app.last_sensors(), false);
+
+    // Standard 1x/L/2x -> full height (5 visible tasks!)
+    if (tasks.empty()) {
+        c.draw_text_centered(W / 2, 48, "Sin tareas todavía", FontStyle::QUOTE, Canvas1Bit::BLACK);
+        c.draw_text_centered(W / 2, 70, "Añádelas desde el Portal Web Local", FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        int sel = app.state().selected_task_idx;
+        const int visible = 5;
+        int start = 0;
+        if (sel >= visible) start = sel - visible + 1;
+        bool has_scroll = static_cast<int>(tasks.size()) > visible;
+        int row_w = has_scroll ? 232 : (W - 12);
+
+        int y = 20;
+        for (int i = start; i < static_cast<int>(tasks.size()) && i < start + visible; ++i) {
+            const auto& t = tasks[i];
+            bool is_sel = (i == sel);
+            if (is_sel) c.fill_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
+            else        c.draw_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
+            bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+            c.draw_checkbox(11, y + 4, t.done, fg);
+            c.draw_text_wrapped(26, y + 3, row_w - 44, 1, 11, t.title, FontStyle::UI, false, fg);
+            if (t.completed_pomodoros > 0) {
+                char pbuf[8];
+                std::snprintf(pbuf, sizeof(pbuf), "%dp", t.completed_pomodoros);
+                c.draw_text_right(6 + row_w - 6, y + 3, pbuf, FontStyle::UI, fg);
+            }
+            y += 20;
+        }
+        draw_scrollbar(c, 242, 20, 98, static_cast<int>(tasks.size()), visible, start);
+    }
+}
+
+void render_pomodoro_edit(const AppController& app, Canvas1Bit& c) {
+    const auto& p = app.config().current_profile();
+    int sel = app.state().edit_field_idx;
+
+    char summary[24];
+    std::snprintf(summary, sizeof(summary), "%d/%d/%d x%d",
+                  p.focus_min, p.short_break_min, p.long_break_min, p.cycles_before_long);
+    draw_top_bar(c, "AJUSTAR POMODORO", summary, app.last_sensors(), false);
+
+    // Standard 1x (+value) / L (next/start) / 2x (exit) -> full height for spacious cards!
+    bool prof_sel = (sel == 4);
+    if (prof_sel) c.fill_round_rect(6, 21, W - 12, 18, 2, Canvas1Bit::BLACK);
+    else          c.draw_round_rect(6, 21, W - 12, 18, 2, Canvas1Bit::BLACK);
+    char prof_line[48];
+    std::snprintf(prof_line, sizeof(prof_line), "%sPerfil: %s (%d/%zu)%s",
+                  prof_sel ? "> " : "",
+                  p.name.c_str(),
+                  app.config().active_profile_idx + 1,
+                  app.config().profiles.size(),
+                  prof_sel ? " <" : "");
+    c.draw_text_centered(W / 2, 24, prof_line, FontStyle::UI,
+                         prof_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK);
+
+    struct CardSpec { const char* title; int val; const char* unit; };
+    CardSpec cards[4] = {
+        {"ENFOQUE", p.focus_min,          "min"},
+        {"CORTO",   p.short_break_min,    "min"},
+        {"LARGO",   p.long_break_min,     "min"},
+        {"CICLOS",  p.cycles_before_long, "bloq."}
+    };
+
+    for (int i = 0; i < 4; ++i) {
+        int cx = 6 + i * 60;
+        int cw = 56;
+        bool is_sel = (sel == i);
+        if (is_sel) c.fill_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
+        else        c.draw_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
+
+        bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+        c.draw_text_centered(cx + cw / 2, 50, cards[i].title, FontStyle::UI, fg);
+
+        char vbuf[12];
+        std::snprintf(vbuf, sizeof(vbuf), "%d", cards[i].val);
+        c.draw_text_centered(cx + cw / 2, 68, vbuf, FontStyle::UI, fg, 2);
+        c.draw_text_centered(cx + cw / 2, 98, cards[i].unit, FontStyle::UI, fg);
+    }
+}
+
+void render_deadlines(const AppController& app, Canvas1Bit& c) {
+    const auto& dls = app.deadlines();
+    draw_top_bar(c, "EXÁMENES Y ENTREGAS", "3x:Sync", app.last_sensors(), false);
+
+    // Standard 1x/L/2x -> full height (5 visible deadlines!)
+    if (dls.empty()) {
+        c.draw_text_centered(W / 2, 48, "Sin entregas configuradas", FontStyle::QUOTE, Canvas1Bit::BLACK);
+        c.draw_text_centered(W / 2, 70, "Sincroniza tu Calendario de Apple en Web", FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        int sel = app.state().selected_deadline_idx;
+        const int visible = 5;
+        int start = 0;
+        if (sel >= visible) start = sel - visible + 1;
+        bool has_scroll = static_cast<int>(dls.size()) > visible;
+        int row_w = has_scroll ? 232 : (W - 12);
+
+        int y = 20;
+        for (int i = start; i < static_cast<int>(dls.size()) && i < start + visible; ++i) {
+            const auto& d = dls[i];
+            bool is_sel = (i == sel);
+            if (is_sel) c.fill_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
+            else        c.draw_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
+            bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+
+            int diff = app.days_until(d.target_day_key);
+            char badge[20];
+            if (diff < 0)       std::snprintf(badge, sizeof(badge), "Pasada");
+            else if (diff == 0) std::snprintf(badge, sizeof(badge), "¡HOY!");
+            else if (diff == 1) std::snprintf(badge, sizeof(badge), "Mañana");
+            else                std::snprintf(badge, sizeof(badge), "Faltan %dd", diff);
+
+            c.draw_text_wrapped(12, y + 3, row_w - 76, 1, 11, d.title, FontStyle::UI, false, fg);
+            c.draw_text_right(6 + row_w - 6, y + 3, badge, FontStyle::UI, fg);
+            y += 20;
+        }
+        draw_scrollbar(c, 242, 20, 98, static_cast<int>(dls.size()), visible, start);
+    }
+}
+
+void render_stats(const AppController& app, Canvas1Bit& c) {
+    char streak[20];
+    std::snprintf(streak, sizeof(streak), "Racha %dd", app.effective_streak_days());
+    draw_top_bar(c, "ESTADÍSTICAS", streak, app.last_sensors(), false);
+
+    c.draw_round_rect(6, 20, 94, 26, 2, Canvas1Bit::BLACK);
+    c.draw_text(11, 21, "HOY", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    if (app.today_abandoned() > 0) {
+        char ab[12];
+        std::snprintf(ab, sizeof(ab), "x%d", app.today_abandoned());
+        c.draw_text_right(95, 21, ab, FontStyle::UI, Canvas1Bit::BLACK);
+    }
+    char today_buf[24];
+    std::snprintf(today_buf, sizeof(today_buf), "%d (%d min)", app.today_sessions(), app.today_minutes());
+    c.draw_text(11, 33, today_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    c.draw_round_rect(6, 50, 94, 26, 2, Canvas1Bit::BLACK);
+    c.draw_text(11, 51, "TOTAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    char tot_buf[24];
+    float hrs = static_cast<float>(app.stats().total_minutes) / 60.0f;
+    std::snprintf(tot_buf, sizeof(tot_buf), "%d (%.1f h)", app.stats().total_sessions, hrs);
+    c.draw_text(11, 63, tot_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    const auto& prof = app.config().current_profile();
+    char pbuf[24];
+    std::snprintf(pbuf, sizeof(pbuf), "%s %d/%d", prof.name.c_str(), prof.focus_min, prof.short_break_min);
+    c.fill_round_rect(6, 80, 94, 18, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(53, 83, pbuf, FontStyle::UI, Canvas1Bit::WHITE);
+
+    int bars[7] = {0,0,0,0,0,0,0};
+    int max_val = std::max(app.config().daily_goal_sessions, 4);
+    for (const auto& h : app.stats().history) {
+        int ago = app.days_ago(h.day_key);
+        if (ago >= 0 && ago < 7 && h.weekday >= 0 && h.weekday < 7) {
+            bars[h.weekday] = h.sessions;
+            if (bars[h.weekday] > max_val) max_val = bars[h.weekday];
+        }
+    }
+
+    const int chart_x = 114;
+    const int chart_y = 22;
+    const int chart_h = 64;
+    const int chart_w = 130;
+    c.draw_hline(chart_x, chart_y + chart_h, chart_w, Canvas1Bit::BLACK);
+
+    int goal_h = (app.config().daily_goal_sessions * (chart_h - 6)) / max_val;
+    int goal_y = chart_y + chart_h - goal_h;
+    c.draw_dotted_hline(chart_x, goal_y, chart_w, 4, Canvas1Bit::BLACK);
+    char gbuf[8];
+    std::snprintf(gbuf, sizeof(gbuf), "%d", app.config().daily_goal_sessions);
+    c.draw_text_right(chart_x - 2, goal_y - 5, gbuf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    static const char* DAYS[7] = {"L","M","X","J","V","S","D"};
+    for (int d = 0; d < 7; ++d) {
+        int bx = chart_x + 3 + d * 18;
+        int bh = (bars[d] * (chart_h - 6)) / max_val;
+        if (bh > 0) c.fill_rect(bx, chart_y + chart_h - bh, 12, bh, Canvas1Bit::BLACK);
+        else        c.draw_hline(bx, chart_y + chart_h - 1, 12, Canvas1Bit::BLACK);
+        bool is_today = (d == app.last_datetime().weekday);
+        if (is_today) {
+            c.fill_rect(bx, chart_y + chart_h + 2, 12, 13, Canvas1Bit::BLACK);
+            c.draw_text_centered(bx + 6, chart_y + chart_h + 1, DAYS[d], FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        } else {
+            c.draw_text_centered(bx + 6, chart_y + chart_h + 3, DAYS[d], FontStyle::UI, Canvas1Bit::BLACK);
+        }
+    }
+
+    draw_special_dock(c, "Cambiar perfil", "Abrir Web");
+}
+
+void render_web_config(const AppController& app, Canvas1Bit& c) {
+    draw_top_bar(c, "MODO WEB WI-FI", "", app.last_sensors(), true);
+    c.draw_wifi_icon(208, 4, Canvas1Bit::WHITE);
+
+    const auto& net = app.network_info();
+    std::string url = net.url.empty() ? "http://focuspaper.local" : net.url;
+
+    // Full-height spacious layout (2x is always Exit -> no dock clutter!)
+    c.draw_round_rect(6, 22, 160, 92, 2, Canvas1Bit::BLACK);
+    c.draw_text(13, 28, "Escanea el QR o abre:", FontStyle::UI, Canvas1Bit::BLACK);
+    c.draw_text(13, 46, url, FontStyle::UI, Canvas1Bit::BLACK);
+    if (net.ap_mode && !net.ssid.empty()) {
+        c.draw_text(13, 66, "Red: " + net.ssid, FontStyle::UI, Canvas1Bit::BLACK);
+    } else if (!net.ip.empty() && url.find(net.ip) == std::string::npos) {
+        c.draw_text(13, 66, "IP: " + net.ip, FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(13, 66, "Portal local activo", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+    char tbuf[32];
+    std::snprintf(tbuf, sizeof(tbuf), "Auto-apagado: %d min", app.config().web_timeout_min);
+    c.draw_text(13, 92, tbuf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    TinyQR::Matrix qr;
+    if (TinyQR::encode(url, qr)) {
+        const int scale = 2;
+        const int qpix = qr.size * scale;
+        const int qx = 175 + std::max(0, (68 - qpix) / 2);
+        const int qy = 22 + std::max(0, (92 - qpix) / 2);
+        c.draw_round_rect(qx - 5, qy - 5, qpix + 10, qpix + 10, 2, Canvas1Bit::BLACK);
+        for (int y = 0; y < qr.size; ++y) {
+            for (int x = 0; x < qr.size; ++x) {
+                if (qr.get(x, y)) {
+                    c.fill_rect(qx + x * scale, qy + y * scale, scale, scale, Canvas1Bit::BLACK);
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+
+namespace UiRenderer {
+
+void render(const AppController& app, Canvas1Bit& canvas) {
+    canvas.clear(Canvas1Bit::WHITE);
+    switch (app.state().screen) {
+        case ScreenMode::IDLE:            render_idle(app, canvas); break;
+        case ScreenMode::MENU:            render_menu(app, canvas); break;
+        case ScreenMode::POMODORO_FOCUS:  render_focus(app, canvas, false); break;
+        case ScreenMode::POMODORO_PAUSED: render_focus(app, canvas, true); break;
+        case ScreenMode::CONFIRM_ABANDON: render_confirm_abandon(app, canvas); break;
+        case ScreenMode::WARMUP_DONE:     render_warmup_done(app, canvas); break;
+        case ScreenMode::POMODORO_BREAK:  render_break(app, canvas); break;
+        case ScreenMode::FLOWTIME_FOCUS:  render_flowtime(app, canvas, false); break;
+        case ScreenMode::FLOWTIME_PAUSED: render_flowtime(app, canvas, true); break;
+        case ScreenMode::TASKS:           render_tasks(app, canvas); break;
+        case ScreenMode::POMODORO_EDIT:   render_pomodoro_edit(app, canvas); break;
+        case ScreenMode::DEADLINES:       render_deadlines(app, canvas); break;
+        case ScreenMode::STATS:           render_stats(app, canvas); break;
+        case ScreenMode::WEB_CONFIG:      render_web_config(app, canvas); break;
+    }
+}
+
+} // namespace UiRenderer

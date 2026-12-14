@@ -1,0 +1,8 @@
+build/
+.pio/
+.DS_Store
+data/*.bmp
+data/config.json
+data/stats.json
+data/deadlines.json
+data/tasks.json

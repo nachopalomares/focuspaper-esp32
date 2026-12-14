@@ -1,0 +1,89 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// Heltec Wireless Paper / Pala Reader has 1 programmable physical button (PRG, GPIO 0)
+enum class ButtonId : uint8_t {
+    PRG = 0
+};
+
+enum class ButtonGesture : uint8_t {
+    NONE = 0,
+    SHORT_PRESS,   // 1x
+    DOUBLE_PRESS,  // 2x
+    TRIPLE_PRESS,  // 3x (quick sync on Deadlines / Home)
+    LONG_PRESS     // Hold (~0.75s)
+};
+
+struct ButtonEvent {
+    ButtonId id = ButtonId::PRG;
+    ButtonGesture gesture = ButtonGesture::NONE;
+};
+
+struct DateTime {
+    int year = 2026;
+    int month = 12;      // 1..12
+    int day = 14;        // 1..31
+    int hour = 19;       // 0..23
+    int minute = 0;      // 0..59
+    int second = 0;      // 0..59
+    int weekday = 0;     // 0=Mon .. 6=Sun
+
+    uint32_t day_key() const {
+        return static_cast<uint32_t>(year * 10000 + month * 100 + day);
+    }
+};
+
+struct SensorData {
+    int battery_pct = 90;
+    float battery_v = 4.08f;
+    bool usb_powered = false;
+    bool time_synced = true;
+};
+
+struct NetworkInfo {
+    bool active = false;
+    bool ap_mode = false;
+    std::string ssid;
+    std::string ip;
+    std::string url;
+};
+
+enum class PowerHint : uint8_t {
+    DEEP_SLEEP,      // ~20 uA on Heltec Wireless Paper
+    ACTIVE_RENDER,   // ~40 mA brief wakeup for e-Paper refresh
+    WIFI_PORTAL      // ~110 mA local HTTP config portal active
+};
+
+// Minimal, zero-overhead Hardware Abstraction Layer shared by Mac Simulator & Heltec Wireless Paper
+class IPlatformHAL {
+public:
+    virtual ~IPlatformHAL() = default;
+
+    // Display (250x122 1-bit row-padded MSB-first framebuffer, 3,904 bytes; 1=white, 0=black)
+    virtual void display_flush(const uint8_t* framebuffer, bool full_refresh) = 0;
+
+    // Time & battery
+    virtual DateTime get_datetime() = 0;
+    virtual uint64_t get_epoch_seconds() = 0;
+    virtual SensorData read_sensors() = 0;
+
+    // File storage (LittleFS on ESP32-S3, ./data/ on Mac)
+    virtual bool read_file(const std::string& name, std::string& out_content) = 0;
+    virtual bool write_file(const std::string& name, const std::string& content) = 0;
+
+    // On-demand Wi-Fi / HTTP portal
+    virtual NetworkInfo start_web_portal() = 0;
+    virtual void stop_web_portal() = 0;
+    virtual NetworkInfo get_network_info() = 0;
+
+    // Brief (~4s) Wi-Fi sync: NTP clock + optional iCloud .ics calendar fetch
+    virtual bool run_nightly_sync(const std::string& wifi_ssid,
+                                  const std::string& wifi_pass,
+                                  const std::string& ical_url,
+                                  std::string& out_ics_payload) = 0;
+
+    // Power & deep sleep scheduling
+    virtual void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) = 0;
+};
