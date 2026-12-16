@@ -18,10 +18,27 @@ void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& rig
     }
     bool fg = inverted ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
     c.draw_text(6, 2, left, FontStyle::UI_BOLD, fg);
-    if (!right_mid.empty()) {
-        c.draw_text_right(220, 2, right_mid, FontStyle::UI, fg);
+
+    const int bat_x = 224; // 21px wide (224..244) -> 4 segmented bars
+    c.draw_battery_icon(bat_x, 3, s.battery_pct, s.usb_powered, fg);
+
+    int clamped = std::max(0, std::min(100, s.battery_pct));
+    char pct_buf[8];
+    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", clamped);
+    int left_end = 6 + c.measure_text_width(left, FontStyle::UI_BOLD);
+    int pct_w = c.measure_text_width(pct_buf, FontStyle::UI);
+    int mid_w = right_mid.empty() ? 0 : c.measure_text_width(right_mid, FontStyle::UI);
+
+    int right_cursor = bat_x - 3;
+    // Always show exact % next to the 4-bar icon when it fits without colliding with left/mid text
+    int needed_for_both = pct_w + (mid_w > 0 ? (mid_w + 9) : 0);
+    if (right_cursor - needed_for_both >= left_end + 5) {
+        c.draw_text_right(right_cursor, 2, pct_buf, FontStyle::UI, fg);
+        right_cursor -= (pct_w + 9);
     }
-    c.draw_battery_icon(226, 3, s.battery_pct, s.usb_powered, fg);
+    if (!right_mid.empty() && right_cursor - mid_w >= left_end + 4) {
+        c.draw_text_right(right_cursor, 2, right_mid, FontStyle::UI, fg);
+    }
 }
 
 void draw_dotted_vline(Canvas1Bit& c, int x, int y, int h, int step = 3) {
@@ -735,7 +752,7 @@ void render_stats(const AppController& app, Canvas1Bit& c) {
 
 void render_web_config(const AppController& app, Canvas1Bit& c) {
     draw_top_bar(c, "MODO WEB WI-FI", "", app.last_sensors(), true);
-    c.draw_wifi_icon(208, 4, Canvas1Bit::WHITE);
+    c.draw_wifi_icon(184, 4, Canvas1Bit::WHITE);
 
     const auto& net = app.network_info();
     std::string url = net.url.empty() ? "http://focuspaper.local" : net.url;

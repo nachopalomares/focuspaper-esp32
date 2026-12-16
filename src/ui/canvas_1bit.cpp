@@ -286,15 +286,20 @@ void Canvas1Bit::draw_big_string_centered(int center_x, int y, const std::string
 }
 
 void Canvas1Bit::draw_battery_icon(int x, int y, int pct, bool charging, bool white) {
-    draw_rect(x, y, 16, 9, white);
-    fill_rect(x + 16, y + 2, 2, 5, white);
+    // 19x9 body + 2x5 terminal = 21px wide, containing 4 crisp 3x5 segmented bars ("rayitas")
+    draw_rect(x, y, 19, 9, white);
+    fill_rect(x + 19, y + 2, 2, 5, white);
     int clamped = std::max(0, std::min(100, pct));
-    int fill_w = (clamped * 12 + 50) / 100;
-    if (fill_w > 0) fill_rect(x + 2, y + 2, fill_w, 5, white);
-    if (charging) {
-        set_pixel(x + 7, y + 3, !white);
-        set_pixel(x + 8, y + 4, !white);
-        set_pixel(x + 7, y + 5, !white);
+    int bars = 0;
+    if (clamped >= 76)      bars = 4;
+    else if (clamped >= 51) bars = 3;
+    else if (clamped >= 26) bars = 2;
+    else if (clamped >= 10) bars = 1;
+    for (int i = 0; i < bars; ++i) {
+        fill_rect(x + 2 + i * 4, y + 2, 3, 5, white);
+    }
+    if (charging && bars == 0) {
+        fill_rect(x + 8, y + 3, 3, 3, white);
     }
 }
 
