@@ -162,6 +162,21 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
             <option value="15">Cada 15 min</option>
           </select>
         </label>
+        <label>Margen de racha (días libres)
+          <select id="streakGrace">
+            <option value="0">0 días (estricto diario)</option>
+            <option value="1">1 día libre (recomendado)</option>
+            <option value="2">2 días (fin de semana)</option>
+          </select>
+        </label>
+        <label>Auto-hibernación (Fin de jornada)
+          <select id="autoHibMin">
+            <option value="0">Solo manual</option>
+            <option value="60">Tras 1 hora sin uso</option>
+            <option value="120">Tras 2 horas (recomendado)</option>
+            <option value="240">Tras 4 horas</option>
+          </select>
+        </label>
         <label>Sync nocturna NTP (~3s/día)
           <select id="nightlySync">
             <option value="true">Activada (hora exacta)</option>
@@ -213,6 +228,8 @@ function renderAll(){
   document.getElementById('quoteMode').value=String(S.config.quote_mode||0);
   document.getElementById('webTimeout').value=S.config.web_timeout_min;
   document.getElementById('postureMin').value=String(S.config.posture_reminder_min??10);
+  document.getElementById('streakGrace').value=String(S.config.streak_grace_days??1);
+  document.getElementById('autoHibMin').value=String(S.config.auto_hibernate_min??120);
   document.getElementById('nightlySync').value=String(S.config.nightly_sync_enabled);
   document.getElementById('nightlyHour').value=S.config.nightly_sync_hour;
   document.getElementById('wifiSsid').value=S.config.wifi_ssid||'';
@@ -268,6 +285,8 @@ async function saveConfig(){
   S.config.quote_mode=+document.getElementById('quoteMode').value||0;
   S.config.web_timeout_min=+document.getElementById('webTimeout').value||5;
   S.config.posture_reminder_min=+document.getElementById('postureMin').value;
+  S.config.streak_grace_days=+document.getElementById('streakGrace').value;
+  S.config.auto_hibernate_min=+document.getElementById('autoHibMin').value;
   S.config.nightly_sync_enabled=document.getElementById('nightlySync').value==='true';
   S.config.nightly_sync_hour=+document.getElementById('nightlyHour').value||4;
   S.config.wifi_ssid=document.getElementById('wifiSsid').value;

@@ -58,6 +58,8 @@ SingleButtonHelp help_for_screen(ScreenMode mode) {
             return {"Cambiar perfil", "Abrir Portal Web", "Volver al Menú"};
         case ScreenMode::WEB_CONFIG:
             return {"-", "Cerrar Portal Web", "Salir (Cerrar Web)"};
+        case ScreenMode::HIBERNATE:
+            return {"Despertar a Inicio", "Empezar Pomodoro", "Despertar a Inicio"};
     }
     return {"-", "-", "-"};
 }

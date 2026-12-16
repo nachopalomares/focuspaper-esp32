@@ -244,6 +244,26 @@ int main() {
     app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});   // Rendirme
     assert(app.stats().bonsai_vitality == vit_before - 1);
 
-    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Streak, QR, iCloud .ics) passed!\n";
+    // 11. End-of-day Hibernate + auto-hibernate + flexible streak (1 grace day)
+    assert(app.state().screen == ScreenMode::IDLE);
+    hal.epoch += 121 * 60; // > 2 hours idle -> auto-hibernate!
+    app.tick();
+    assert(app.state().screen == ScreenMode::HIBERNATE);
+    UiRenderer::render(app, canvas);
+    // Long press on HIBERNATE jumps straight into a new Pomodoro!
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    app.cancel_session();
+
+    // Flexible streak: with streak_grace_days = 1, skipping 1 day (diff == 2) keeps streak alive!
+    int streak_now = app.effective_streak_days();
+    assert(streak_now >= 1);
+    hal.dt.day += 2; // skip 1 full rest day
+    hal.epoch += 2 * 86400ULL;
+    app.tick();
+    assert(app.effective_streak_days() == streak_now);
+    assert(!app.streak_broken());
+
+    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Hibernate, Flexible Streak, QR, iCloud .ics) passed!\n";
     return 0;
 }

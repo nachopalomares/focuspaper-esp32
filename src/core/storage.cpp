@@ -77,6 +77,8 @@ std::string serialize_config(const AppConfig& cfg) {
     os << "  \"idle_refresh_min\": " << cfg.idle_refresh_min << ",\n";
     os << "  \"web_timeout_min\": " << cfg.web_timeout_min << ",\n";
     os << "  \"posture_reminder_min\": " << cfg.posture_reminder_min << ",\n";
+    os << "  \"streak_grace_days\": " << cfg.streak_grace_days << ",\n";
+    os << "  \"auto_hibernate_min\": " << cfg.auto_hibernate_min << ",\n";
     os << "  \"quote_mode\": " << static_cast<int>(cfg.quote_mode) << ",\n";
     os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
     os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
@@ -115,6 +117,8 @@ bool deserialize_config(const std::string& json, AppConfig& cfg) {
         else if (key == "idle_refresh_min") r.read_int(parsed.idle_refresh_min);
         else if (key == "web_timeout_min") r.read_int(parsed.web_timeout_min);
         else if (key == "posture_reminder_min") r.read_int(parsed.posture_reminder_min);
+        else if (key == "streak_grace_days") r.read_int(parsed.streak_grace_days);
+        else if (key == "auto_hibernate_min") r.read_int(parsed.auto_hibernate_min);
         else if (key == "quote_mode") {
             int qm = 0;
             if (r.read_int(qm) && qm >= 0 && qm <= 2) parsed.quote_mode = static_cast<QuoteMode>(qm);
@@ -173,6 +177,10 @@ bool deserialize_config(const std::string& json, AppConfig& cfg) {
     if (parsed.web_timeout_min < 1) parsed.web_timeout_min = 5;
     if (parsed.posture_reminder_min < 0) parsed.posture_reminder_min = 0;
     if (parsed.posture_reminder_min > 60) parsed.posture_reminder_min = 60;
+    if (parsed.streak_grace_days < 0) parsed.streak_grace_days = 0;
+    if (parsed.streak_grace_days > 3) parsed.streak_grace_days = 3;
+    if (parsed.auto_hibernate_min < 0) parsed.auto_hibernate_min = 0;
+    if (parsed.auto_hibernate_min > 1440) parsed.auto_hibernate_min = 1440;
     if (parsed.nightly_sync_hour < 0 || parsed.nightly_sync_hour > 23) parsed.nightly_sync_hour = 4;
     cfg = parsed;
     return true;

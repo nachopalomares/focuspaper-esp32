@@ -100,8 +100,7 @@ void AppController::activate_menu_item() {
             break;
         case 9:
         default:
-            state_.screen = ScreenMode::IDLE;
-            mark_dirty(false);
+            enter_hibernate();
             break;
     }
 }
@@ -335,6 +334,19 @@ void AppController::on_button(ButtonEvent ev) {
         case ScreenMode::WEB_CONFIG:
             if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 toggle_web_portal();
+            }
+            break;
+
+        case ScreenMode::HIBERNATE:
+            if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                start_focus();
+            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
+                trigger_sync_now();
+            } else {
+                state_.screen = ScreenMode::IDLE;
+                state_.last_idle_refresh_epoch = now;
+                pick_quote_for_tone(true);
+                mark_dirty(true);
             }
             break;
     }
@@ -811,6 +823,12 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
         state_.last_tick_epoch = now_epoch;
         maybe_run_nightly_sync();
 
+        if (config_.auto_hibernate_min > 0 &&
+            now_epoch >= last_activity_epoch_ + static_cast<uint64_t>(config_.auto_hibernate_min) * 60ULL) {
+            enter_hibernate();
+            return;
+        }
+
         uint64_t refresh_sec = static_cast<uint64_t>(std::max(1, config_.idle_refresh_min)) * 60ULL;
         if (now_epoch >= state_.last_idle_refresh_epoch + refresh_sec) {
             state_.last_idle_refresh_epoch = now_epoch;
@@ -819,6 +837,9 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             mark_dirty(false);
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         }
+    } else if (state_.screen == ScreenMode::HIBERNATE) {
+        state_.last_tick_epoch = now_epoch;
+        maybe_run_nightly_sync();
     } else if (state_.screen == ScreenMode::WEB_CONFIG) {
         state_.last_tick_epoch = now_epoch;
         uint64_t timeout_sec = static_cast<uint64_t>(config_.web_timeout_min) * 60ULL;
@@ -933,13 +954,15 @@ int AppController::days_ago(uint32_t past_day_key) const {
 
 int AppController::effective_streak_days() const {
     if (stats_.last_active_day_key == 0 || stats_.current_streak_days <= 0) return 0;
+    int max_gap = 1 + std::max(0, config_.streak_grace_days);
     int diff = days_ago(stats_.last_active_day_key);
-    return (diff <= 1) ? stats_.current_streak_days : 0;
+    return (diff <= max_gap) ? stats_.current_streak_days : 0;
 }
 
 bool AppController::streak_broken() const {
     if (stats_.last_active_day_key == 0 || stats_.current_streak_days <= 0) return false;
-    return days_ago(stats_.last_active_day_key) > 1;
+    int max_gap = 1 + std::max(0, config_.streak_grace_days);
+    return days_ago(stats_.last_active_day_key) > max_gap;
 }
 
 const DeadlineItem* AppController::nearest_deadline(int& out_days_left) const {
@@ -964,8 +987,9 @@ void AppController::record_completed_session(int minutes) {
         stats_.current_streak_days = 1;
     } else if (stats_.last_active_day_key != today) {
         int64_t diff = day_key_to_serial(today) - day_key_to_serial(stats_.last_active_day_key);
-        if (diff == 1) stats_.current_streak_days++;
-        else if (diff > 1) stats_.current_streak_days = 1;
+        int64_t max_gap = 1 + std::max(0, config_.streak_grace_days);
+        if (diff >= 1 && diff <= max_gap) stats_.current_streak_days++;
+        else if (diff > max_gap) stats_.current_streak_days = 1;
     }
     stats_.last_active_day_key = today;
     if (stats_.current_streak_days > stats_.best_streak_days) {
@@ -1068,6 +1092,8 @@ uint32_t AppController::recommended_sleep_seconds() const {
         }
         case ScreenMode::IDLE:
             return static_cast<uint32_t>(std::max(1, config_.idle_refresh_min)) * 60U;
+        case ScreenMode::HIBERNATE:
+            return config_.nightly_sync_enabled ? seconds_until_nightly_sync() : 0U;
         case ScreenMode::WEB_CONFIG:
             return 0;
         case ScreenMode::MENU:
@@ -1353,4 +1379,25 @@ void AppController::open_bonsai_view(ScreenMode return_to) {
     state_.bonsai_show_collection = false;
     state_.screen = ScreenMode::BONSAI_VIEW;
     mark_dirty(false);
+}
+
+void AppController::enter_hibernate() {
+    if (state_.screen == ScreenMode::WEB_CONFIG) {
+        hal_.stop_web_portal();
+        net_info_ = hal_.get_network_info();
+    }
+    state_.screen = ScreenMode::HIBERNATE;
+    state_.posture_alert_active = false;
+    state_.break_reward_available = false;
+    sensors_ = hal_.read_sensors();
+    mark_dirty(true);
+    hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+}
+
+uint32_t AppController::seconds_until_nightly_sync() const {
+    int now_sec = datetime_.hour * 3600 + datetime_.minute * 60 + datetime_.second;
+    int target_sec = std::clamp(config_.nightly_sync_hour, 0, 23) * 3600;
+    int delta = target_sec - now_sec;
+    if (delta <= 60) delta += 24 * 3600; // Next day
+    return static_cast<uint32_t>(delta);
 }

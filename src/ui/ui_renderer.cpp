@@ -93,17 +93,20 @@ void render_idle(const AppController& app, Canvas1Bit& c) {
         c.draw_text_right(W - 12, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
     }
 
-    // Quiet next-task strip at very bottom (y=104..120)
-    c.draw_dotted_hline(10, 102, W - 20, 4, Canvas1Bit::BLACK);
+    // Actionable next-task bar at bottom (y=103..120) so you know what to attack on L
+    c.draw_dotted_hline(8, 101, W - 16, 4, Canvas1Bit::BLACK);
     const TaskItem* t = app.active_task();
     char dur_tag[16];
     std::snprintf(dur_tag, sizeof(dur_tag), "%dm", prof.focus_min);
+    c.draw_checkbox(10, 107, false, Canvas1Bit::BLACK);
     if (t && !t->done) {
-        c.draw_text_wrapped(10, 106, 198, 1, 12, "> " + t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+        c.draw_text_wrapped(23, 106, 186, 1, 12, t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
     } else {
-        c.draw_text(10, 106, "> Sesión libre de enfoque", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text(23, 106, "Sesión libre de enfoque", FontStyle::UI, Canvas1Bit::BLACK);
     }
-    c.draw_text_right(W - 10, 106, dur_tag, FontStyle::UI, Canvas1Bit::BLACK);
+    int pill_w = c.measure_text_width(dur_tag, FontStyle::UI_BOLD) + 10;
+    c.fill_round_rect(W - 8 - pill_w, 105, pill_w, 14, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(W - 8 - pill_w / 2, 106, dur_tag, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
 }
 
 void render_menu(const AppController& app, Canvas1Bit& c) {
@@ -137,7 +140,7 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
         {"Mi Bonsái y medallas",  b_bonsai},
         {"Estadísticas y racha",  b_stats},
         {"Portal Web Wi-Fi",      "QR"},
-        {"Volver a Inicio",       "Home"}
+        {"Fin de jornada",        "Zzz"}
     };
 
     // 5 visible rows using full height (standard 1x/L/2x -> no bottom dock needed!)
@@ -769,6 +772,62 @@ void render_web_config(const AppController& app, Canvas1Bit& c) {
     }
 }
 
+void render_hibernate(const AppController& app, Canvas1Bit& c) {
+    char right_hdr[20];
+    std::snprintf(right_hdr, sizeof(right_hdr), "Racha %dd", app.effective_streak_days());
+    draw_top_bar(c, "JORNADA CERRADA", right_hdr, app.last_sensors(), false);
+
+    // Left: peaceful 48x48 Bonsai + vitality hearts
+    c.draw_round_rect(10, 21, 64, 62, 3, Canvas1Bit::BLACK);
+    PixelArt::draw_bonsai_stage(c, 18, 28, app.bonsai_stage(), 2, Canvas1Bit::BLACK);
+    for (int i = 0; i < 3; ++i) {
+        PixelArt::draw_heart(c, 28 + i * 11, 88, i < app.stats().bonsai_vitality, Canvas1Bit::BLACK);
+    }
+
+    // Right: today's summary + next deadline + next task
+    int today_s = app.today_sessions();
+    int today_m = app.today_minutes();
+    char sum_buf[36];
+    if (today_s > 0) {
+        if (today_m >= 60) {
+            std::snprintf(sum_buf, sizeof(sum_buf), "Hoy: %d ses · %dh %02dm",
+                          today_s, today_m / 60, today_m % 60);
+        } else {
+            std::snprintf(sum_buf, sizeof(sum_buf), "Hoy: %d ses · %d min", today_s, today_m);
+        }
+    } else {
+        std::snprintf(sum_buf, sizeof(sum_buf), "Descansa. Mañana más.");
+    }
+    c.draw_text(84, 24, sum_buf, FontStyle::QUOTE, Canvas1Bit::BLACK);
+
+    int dleft = -1;
+    const DeadlineItem* dl = app.nearest_deadline(dleft);
+    if (dl) {
+        char dl_buf[44];
+        std::string title = dl->title;
+        if (title.size() > 18) title = title.substr(0, 18);
+        if (dleft == 0)      std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · ¡HOY!", title.c_str());
+        else if (dleft == 1) std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · Mañana", title.c_str());
+        else                 std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · %dd", title.c_str(), dleft);
+        c.draw_text(84, 46, dl_buf, FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        char b_buf[36];
+        std::snprintf(b_buf, sizeof(b_buf), "Bonsái: %s · %d/12",
+                      app.bonsai_stage_name(), app.unlocked_badges_count());
+        c.draw_text(84, 46, b_buf, FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    const TaskItem* t = app.active_task();
+    if (t && !t->done) {
+        c.draw_text_wrapped(84, 63, 158, 2, 13, "Sig: " + t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(84, 65, "Sin tareas pendientes", FontStyle::UI, Canvas1Bit::BLACK);
+    }
+
+    c.draw_dotted_hline(8, 101, W - 16, 4, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 106, "Reposo total · Pulsa L para estudiar", FontStyle::UI, Canvas1Bit::BLACK);
+}
+
 } // namespace
 
 namespace UiRenderer {
@@ -793,6 +852,7 @@ void render(const AppController& app, Canvas1Bit& canvas) {
         case ScreenMode::DEADLINES:       render_deadlines(app, canvas); break;
         case ScreenMode::STATS:           render_stats(app, canvas); break;
         case ScreenMode::WEB_CONFIG:      render_web_config(app, canvas); break;
+        case ScreenMode::HIBERNATE:       render_hibernate(app, canvas); break;
     }
 }
 

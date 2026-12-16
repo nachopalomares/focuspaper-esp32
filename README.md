@@ -5,7 +5,8 @@
 Minimalist, distraction-free study & focus companion for **Heltec Wireless Paper (ESP32-S3FN8)** / **Pala Reader** (`250 × 122`, **single physical `PRG` button**, **1500 mAh** battery with **~20 µA** deep sleep and months of autonomy) + **native C++/SDL2 simulator for macOS**.
 
 ## Key Features
-* **Clock-free minimalist Home screen:** 3 clean zones focused exclusively on your upcoming exam/deadline, daily progress, and **adaptive quotes** (tough reality-check quotes when you are at `0` sessions today or broke your streak; motivational/discipline quotes once you get moving).
+* **Clock-free minimalist Home screen:** 3 clean zones focused exclusively on your upcoming exam/deadline, **active next task**, and **adaptive quotes** (tough reality-check quotes when you are at `0` sessions today or broke your streak; motivational/discipline quotes once you get moving).
+* **End-of-day Hibernate (`Fin de jornada`) & Flexible Streak:** manually or after 2 hours idle, freezes a peaceful end-of-day Bonsai summary and enters **indefinite deep sleep (~20 µA)** until you press `PRG` (or wake once at 04:00 AM for calendar sync). Includes configurable rest-day grace (`0 / 1 / 2` days) so days off don't break your streak.
 * **Crisp 1-bit e-Ink typography:** proportional **Verdana 10 pt & 12 pt** bitmap fonts rendered with native monochrome hinting (uniform 1-pixel strokes, true descenders, full UTF-8 Spanish/Latin support) in an exact **3,904-byte** 1-bit framebuffer.
 * **Focus modes:**
   * **On-device configurable Pomodoro** (*Focus, Short Break, Long Break, Cycles, and Profile*).

@@ -49,6 +49,7 @@ public:
     void toggle_task_done(int idx);
     void select_task(int idx);
     bool trigger_sync_now();
+    void enter_hibernate();
 
     // Break reward: Reto Mental Express + Mystery Crate + Bonsai
     void start_break_challenge();
@@ -93,6 +94,7 @@ public:
     const TaskItem* active_task() const;
     const QuoteItem& active_quote() const;
     uint32_t recommended_sleep_seconds() const;
+    uint32_t seconds_until_nightly_sync() const;
     PowerHint recommended_power_hint() const;
 
     bool needs_render() const { return state_.dirty; }

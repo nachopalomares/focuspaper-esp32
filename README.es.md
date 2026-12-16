@@ -5,7 +5,8 @@
 Compañero minimalista de estudio y concentración para **Heltec Wireless Paper (ESP32-S3FN8)** / **Pala Reader** (`250 × 122`, **1 solo botón físico `PRG`**, batería de **1500 mAh** con *deep sleep* de **~20 µA** y varios meses de autonomía) + **simulador nativo en C++/SDL2 para macOS**.
 
 ## Características principales
-* **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tus próximos exámenes/entregas, tu progreso del día y **frases inteligentes** (frases de presión cuando llevas `0` sesiones hoy o rompiste tu racha; frases de disciplina y empuje en cuanto arrancas).
+* **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tus próximos exámenes/entregas, tu **tarea activa** y **frases inteligentes** (frases de presión cuando llevas `0` sesiones hoy o rompiste tu racha; frases de disciplina y empuje en cuanto arrancas).
+* **Modo *Fin de jornada* (hibernación real) y racha flexible:** manual desde el menú o automático tras 2 horas sin uso; congela un resumen limpio con tu Bonsái y entra en ***deep sleep* indefinido (~20 µA)** hasta que vuelvas a pulsar `PRG` (o a las 04:00 AM si tienes sync nocturna). Incluye margen de días libres (`0 / 1 / 2` días) para no perder la racha por descansar.
 * **Tipografía 1-bit optimizada para e-Ink:** fuentes bitmap proporcionales **Verdana 10 pt y 12 pt** con *hinting* monocromo nativo (trazos uniformes de 1 píxel, descendentes reales y UTF-8 español completo) en un framebuffer exacto de **3.904 bytes**.
 * **Modos de enfoque:**
   * **Pomodoro configurable en el propio dispositivo** (*Enfoque, Descanso corto, Descanso largo, Ciclos y Perfil*).

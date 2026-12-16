@@ -57,6 +57,8 @@ struct AppConfig {
     int idle_refresh_min = 30;       // No clock -> 30 min quote rotation = 4-6+ months battery!
     int web_timeout_min = 5;
     int posture_reminder_min = 10;   // Periodic jaw/shoulders/posture check during focus (0 = off)
+    int streak_grace_days = 1;       // Rest days allowed without breaking streak (0=strict, 1=1 day off, 2=weekend)
+    int auto_hibernate_min = 120;    // Auto-hibernate after inactivity on IDLE (0 = off)
     QuoteMode quote_mode = QuoteMode::AUTO;
 
     // Nightly ~4s Wi-Fi sync (NTP clock + optional Apple iCloud .ics calendar)
@@ -108,7 +110,8 @@ enum class ScreenMode : uint8_t {
     POMODORO_EDIT,
     DEADLINES,        // Scrollable exam/delivery countdowns
     STATS,
-    WEB_CONFIG
+    WEB_CONFIG,
+    HIBERNATE         // End-of-day frozen summary + indefinite deep sleep (~20 uA)
 };
 
 // Compact runtime state (persisted in RTC_DATA_ATTR across ESP32-S3 deep sleep)
