@@ -20,7 +20,7 @@ struct BadgeInfo {
 
 class AppController {
 public:
-    static constexpr int MENU_ITEM_COUNT = 10;
+    static constexpr int MENU_ITEM_COUNT = 9;
     static constexpr int BADGE_COUNT = 12;
 
     static const BadgeInfo& badge_info(int idx);

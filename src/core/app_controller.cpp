@@ -70,37 +70,34 @@ bool AppController::consume_render_request(bool& out_full_refresh) {
 
 void AppController::activate_menu_item() {
     switch (state_.menu_idx) {
-        case 0: start_focus(); break;
-        case 1: start_warmup(); break;
-        case 2: start_flowtime(0); break;
-        case 3:
+        case 0: start_warmup(); break;
+        case 1:
             state_.screen = ScreenMode::TASKS;
             state_.selected_task_idx = 0;
             mark_dirty(false);
             break;
+        case 2: enter_hibernate(); break;
+        case 3: start_flowtime(0); break;
         case 4:
-            state_.screen = ScreenMode::POMODORO_EDIT;
-            state_.edit_field_idx = 0;
-            mark_dirty(false);
-            break;
-        case 5:
             state_.screen = ScreenMode::DEADLINES;
             state_.selected_deadline_idx = 0;
             mark_dirty(false);
             break;
-        case 6:
+        case 5:
             open_bonsai_view(ScreenMode::MENU);
+            break;
+        case 6:
+            state_.screen = ScreenMode::POMODORO_EDIT;
+            state_.edit_field_idx = 0;
+            mark_dirty(false);
             break;
         case 7:
             state_.screen = ScreenMode::STATS;
             mark_dirty(false);
             break;
         case 8:
-            toggle_web_portal();
-            break;
-        case 9:
         default:
-            enter_hibernate();
+            toggle_web_portal();
             break;
     }
 }
@@ -191,10 +188,8 @@ void AppController::on_button(ButtonEvent ev) {
             break;
 
         case ScreenMode::STATS:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                cycle_profile();
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                toggle_web_portal();
+            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
+                open_bonsai_view(ScreenMode::STATS);
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 state_.screen = ScreenMode::MENU;
                 mark_dirty(false);
@@ -321,7 +316,7 @@ void AppController::on_button(ButtonEvent ev) {
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
                 state_.bonsai_show_collection = !state_.bonsai_show_collection;
                 mark_dirty(false);
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
+            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 if (state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK && state_.remaining_seconds <= 0) {
                     complete_break_block();
                 } else {
@@ -561,6 +556,7 @@ void AppController::cancel_session() {
     state_.total_block_seconds = state_.remaining_seconds;
     state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = datetime_.minute;
+    sensors_ = hal_.read_sensors();
     next_quote();
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());

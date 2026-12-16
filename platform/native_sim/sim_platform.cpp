@@ -47,7 +47,7 @@ SingleButtonHelp help_for_screen(ScreenMode mode) {
         case ScreenMode::REWARD_CRATE:
             return {"Abrir / Ver Bonsái", "Abrir caja / Volver", "Volver al descanso"};
         case ScreenMode::BONSAI_VIEW:
-            return {"Bonsái / Medallas", "Volver atrás", "Volver atrás"};
+            return {"Bonsái / Medallas", "-", "Volver atrás"};
         case ScreenMode::TASKS:
             return {"Deslizar tarea", "Enfocar esta tarea", "Volver al Menú"};
         case ScreenMode::POMODORO_EDIT:
@@ -55,7 +55,7 @@ SingleButtonHelp help_for_screen(ScreenMode mode) {
         case ScreenMode::DEADLINES:
             return {"Deslizar entrega", "Empezar Pomodoro", "Volver al Menú"};
         case ScreenMode::STATS:
-            return {"Cambiar perfil", "Abrir Portal Web", "Volver al Menú"};
+            return {"Ver Mi Bonsái", "Ver Mi Bonsái", "Volver al Menú"};
         case ScreenMode::WEB_CONFIG:
             return {"-", "Cerrar Portal Web", "Salir (Cerrar Web)"};
         case ScreenMode::HIBERNATE:

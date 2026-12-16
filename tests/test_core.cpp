@@ -86,10 +86,9 @@ int main() {
     assert(app.active_quote().tone == QuoteTone::TOUGH);
     UiRenderer::render(app, canvas);
 
-    // 2. Menu -> 5-min Warmup (idx 1) -> finishes -> WARMUP_DONE -> L extends to full block!
-    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU
+    // 2. Menu -> 5-min Warmup (idx 0) -> finishes -> WARMUP_DONE -> L extends to full block!
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU (idx 0 = Arranque 5 min)
     assert(app.state().screen == ScreenMode::MENU);
-    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // idx 1 = Arranque 5 min
     app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // Enter warmup
     assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
     assert(app.state().is_warmup == true);
