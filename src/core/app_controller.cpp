@@ -89,13 +89,16 @@ void AppController::activate_menu_item() {
             mark_dirty(false);
             break;
         case 6:
+            open_bonsai_view(ScreenMode::MENU);
+            break;
+        case 7:
             state_.screen = ScreenMode::STATS;
             mark_dirty(false);
             break;
-        case 7:
+        case 8:
             toggle_web_portal();
             break;
-        case 8:
+        case 9:
         default:
             state_.screen = ScreenMode::IDLE;
             mark_dirty(false);
@@ -262,12 +265,70 @@ void AppController::on_button(ButtonEvent ev) {
             break;
 
         case ScreenMode::POMODORO_BREAK:
+            if (state_.break_reward_available) {
+                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                    skip_break();
+                } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                    start_break_challenge();
+                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    cancel_session();
+                }
+            } else {
+                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                    open_bonsai_view(ScreenMode::POMODORO_BREAK);
+                } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                    skip_break();
+                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    cancel_session();
+                }
+            }
+            break;
+
+        case ScreenMode::BREAK_CHALLENGE:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                next_quote();
+                state_.challenge_selected = (state_.challenge_selected + 1) % 3;
+                mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                skip_break();
+                submit_challenge_answer();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                cancel_session();
+                state_.screen = ScreenMode::POMODORO_BREAK;
+                mark_dirty(false);
+            }
+            break;
+
+        case ScreenMode::REWARD_CRATE:
+            if (!state_.crate_opened) {
+                if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::SHORT_PRESS) {
+                    open_reward_crate();
+                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    state_.screen = ScreenMode::POMODORO_BREAK;
+                    mark_dirty(false);
+                }
+            } else {
+                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                    open_bonsai_view(ScreenMode::POMODORO_BREAK);
+                } else if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    if (state_.remaining_seconds <= 0) {
+                        complete_break_block();
+                    } else {
+                        state_.screen = ScreenMode::POMODORO_BREAK;
+                        mark_dirty(false);
+                    }
+                }
+            }
+            break;
+
+        case ScreenMode::BONSAI_VIEW:
+            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                state_.bonsai_show_collection = !state_.bonsai_show_collection;
+                mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
+                if (state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK && state_.remaining_seconds <= 0) {
+                    complete_break_block();
+                } else {
+                    state_.screen = state_.bonsai_return_screen;
+                    mark_dirty(false);
+                }
             }
             break;
 
@@ -296,6 +357,7 @@ void AppController::start_focus() {
     state_.last_rendered_minute = (state_.remaining_seconds + 59) / 60;
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
+    state_.break_reward_available = false;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -322,6 +384,7 @@ void AppController::start_warmup() {
     state_.last_rendered_minute = 5;
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
+    state_.break_reward_available = false;
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
@@ -354,6 +417,7 @@ void AppController::start_flowtime(int initial_minutes) {
     state_.last_rendered_minute = std::max(0, initial_minutes);
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
+    state_.break_reward_available = false;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -400,6 +464,7 @@ void AppController::finish_flowtime() {
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = break_min;
     state_.just_completed_block = true;
+    state_.break_reward_available = (elapsed_min >= 5);
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
@@ -454,6 +519,7 @@ void AppController::confirm_abandon() {
     state_.return_to_flowtime = false;
     state_.flow_elapsed_seconds = 0;
     state_.just_completed_block = false;
+    state_.break_reward_available = false;
     state_.remaining_seconds = config_.current_profile().focus_min * 60;
     state_.total_block_seconds = state_.remaining_seconds;
     state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
@@ -478,6 +544,7 @@ void AppController::cancel_session() {
     state_.return_to_flowtime = false;
     state_.flow_elapsed_seconds = 0;
     state_.just_completed_block = false;
+    state_.break_reward_available = false;
     state_.remaining_seconds = config_.current_profile().focus_min * 60;
     state_.total_block_seconds = state_.remaining_seconds;
     state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
@@ -758,10 +825,25 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
         if (now_epoch >= state_.web_started_epoch + timeout_sec) {
             toggle_web_portal();
         }
+    } else if (state_.screen == ScreenMode::BREAK_CHALLENGE ||
+               state_.screen == ScreenMode::REWARD_CRATE ||
+               (state_.screen == ScreenMode::BONSAI_VIEW &&
+                state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK)) {
+        // Keep break timer ticking smoothly in the background without cutting off the reveal
+        if (dt > 0) {
+            state_.last_tick_epoch = now_epoch;
+            if (state_.remaining_seconds > 0) {
+                state_.remaining_seconds = std::max(0, state_.remaining_seconds - static_cast<int>(dt));
+            }
+            if (state_.remaining_seconds <= 0 && state_.screen == ScreenMode::BONSAI_VIEW) {
+                complete_break_block();
+            }
+        }
     } else if (state_.screen == ScreenMode::MENU ||
                state_.screen == ScreenMode::TASKS ||
                state_.screen == ScreenMode::POMODORO_EDIT ||
                state_.screen == ScreenMode::DEADLINES ||
+               state_.screen == ScreenMode::BONSAI_VIEW ||
                state_.screen == ScreenMode::STATS) {
         state_.last_tick_epoch = now_epoch;
         if (now_epoch >= last_activity_epoch_ + 300ULL) {
@@ -804,11 +886,13 @@ void AppController::complete_focus_block() {
     state_.remaining_seconds = state_.total_block_seconds;
     state_.last_rendered_minute = break_min;
     state_.just_completed_block = true;
+    state_.break_reward_available = true;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
 }
 
 void AppController::complete_break_block() {
+    state_.break_reward_available = false;
     if (state_.return_to_flowtime) {
         start_flowtime();
         return;
@@ -890,6 +974,8 @@ void AppController::record_completed_session(int minutes) {
 
     stats_.total_sessions++;
     stats_.total_minutes += minutes;
+    stats_.bonsai_xp += (minutes >= 10) ? 25 : 10;
+    if (stats_.bonsai_vitality < 3) stats_.bonsai_vitality++;
 
     bool found = false;
     for (auto& rec : stats_.history) {
@@ -912,6 +998,7 @@ void AppController::record_abandoned_session() {
     datetime_ = hal_.get_datetime();
     uint32_t today = datetime_.day_key();
     stats_.total_abandoned++;
+    if (stats_.bonsai_vitality > 0) stats_.bonsai_vitality--;
     bool found = false;
     for (auto& rec : stats_.history) {
         if (rec.day_key == today) {
@@ -987,12 +1074,15 @@ uint32_t AppController::recommended_sleep_seconds() const {
         case ScreenMode::TASKS:
         case ScreenMode::POMODORO_EDIT:
         case ScreenMode::DEADLINES:
+        case ScreenMode::BONSAI_VIEW:
         case ScreenMode::STATS:
             return 300;
         case ScreenMode::POMODORO_PAUSED:
         case ScreenMode::FLOWTIME_PAUSED:
         case ScreenMode::CONFIRM_ABANDON:
         case ScreenMode::WARMUP_DONE:
+        case ScreenMode::BREAK_CHALLENGE:
+        case ScreenMode::REWARD_CRATE:
             return 0;
     }
     return 60;
@@ -1001,4 +1091,266 @@ uint32_t AppController::recommended_sleep_seconds() const {
 PowerHint AppController::recommended_power_hint() const {
     if (state_.screen == ScreenMode::WEB_CONFIG) return PowerHint::WIFI_PORTAL;
     return PowerHint::DEEP_SLEEP;
+}
+
+// ============================================================================
+// Break Reward: Reto Mental Express (3 rounds) + Mystery Crate + Evolving Bonsai
+// ============================================================================
+
+const BadgeInfo& AppController::badge_info(int idx) {
+    static const BadgeInfo BADGES[BADGE_COUNT] = {
+        {"Café",     "COMÚN", 0},
+        {"Libro",    "COMÚN", 0},
+        {"Lápiz",    "COMÚN", 0},
+        {"Hoja",     "COMÚN", 0},
+        {"Reloj",    "COMÚN", 0},
+        {"Estrella", "COMÚN", 0},
+        {"Rayo",     "RARO",  1},
+        {"Búho",     "RARO",  1},
+        {"Fuego",    "RARO",  1},
+        {"Cohete",   "RARO",  1},
+        {"Gema",     "ÉPICO", 2},
+        {"Corona",   "ÉPICO", 2}
+    };
+    if (idx < 0 || idx >= BADGE_COUNT) idx = 0;
+    return BADGES[idx];
+}
+
+int AppController::bonsai_stage() const {
+    if (stats_.bonsai_xp >= 700) return 4;
+    if (stats_.bonsai_xp >= 350) return 3;
+    if (stats_.bonsai_xp >= 150) return 2;
+    if (stats_.bonsai_xp >= 50)  return 1;
+    return 0;
+}
+
+const char* AppController::bonsai_stage_name() const {
+    static const char* NAMES[5] = {
+        "Semilla", "Brote", "Bonsái", "Floración", "Jardín Zen"
+    };
+    return NAMES[bonsai_stage()];
+}
+
+void AppController::bonsai_stage_bounds(int& out_cur_floor, int& out_next_xp) const {
+    static const int FLOORS[5] = {0, 50, 150, 350, 700};
+    static const int NEXTS[5]  = {50, 150, 350, 700, 700};
+    int s = bonsai_stage();
+    out_cur_floor = FLOORS[s];
+    out_next_xp = NEXTS[s];
+}
+
+int AppController::unlocked_badges_count() const {
+    uint32_t m = stats_.badges_mask & 0x0FFFu;
+    int cnt = 0;
+    while (m) { cnt += static_cast<int>(m & 1u); m >>= 1; }
+    return cnt;
+}
+
+static uint32_t next_prng(uint32_t& s) {
+    s = s * 1664525u + 1013904223u;
+    return s;
+}
+
+ChallengeQuestion AppController::current_challenge_question() const {
+    uint32_t rng = state_.challenge_seed ^ (static_cast<uint32_t>(state_.challenge_round + 1) * 2654435761u);
+    if (rng == 0) rng = 0x9E3779B9u;
+    next_prng(rng);
+
+    ChallengeQuestion q;
+    int ans = 0;
+    int d1 = 0;
+    int d2 = 0;
+    char buf[48];
+
+    int round = state_.challenge_round % 3;
+    if (round == 0) {
+        q.category = "CÁLCULO EXPRESS";
+        int op = static_cast<int>((next_prng(rng) >> 16) % 3);
+        if (op == 0) {
+            int a = 12 + static_cast<int>((next_prng(rng) >> 16) % 37);
+            int b = 13 + static_cast<int>((next_prng(rng) >> 16) % 34);
+            ans = a + b;
+            d1 = ans + ((next_prng(rng) & 1) ? 2 : -2);
+            d2 = ans + ((next_prng(rng) & 1) ? 10 : -10);
+            std::snprintf(buf, sizeof(buf), "%d + %d = ?", a, b);
+        } else if (op == 1) {
+            int a = 45 + static_cast<int>((next_prng(rng) >> 16) % 48);
+            int b = 12 + static_cast<int>((next_prng(rng) >> 16) % 29);
+            ans = a - b;
+            d1 = ans + 2;
+            d2 = ans - 8;
+            std::snprintf(buf, sizeof(buf), "%d - %d = ?", a, b);
+        } else {
+            int a = 6 + static_cast<int>((next_prng(rng) >> 16) % 7);
+            int b = 4 + static_cast<int>((next_prng(rng) >> 16) % 6);
+            ans = a * b;
+            d1 = ans + a;
+            d2 = ans - 2;
+            std::snprintf(buf, sizeof(buf), "%d x %d = ?", a, b);
+        }
+        q.prompt = buf;
+    } else if (round == 1) {
+        q.category = "SECUENCIA LÓGICA";
+        int kind = static_cast<int>((next_prng(rng) >> 16) % 3);
+        if (kind == 0) {
+            int start = 3 + static_cast<int>((next_prng(rng) >> 16) % 9);
+            int step = 3 + static_cast<int>((next_prng(rng) >> 16) % 7);
+            ans = start + 4 * step;
+            d1 = ans + step;
+            d2 = ans - 2;
+            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?",
+                          start, start + step, start + 2 * step, start + 3 * step);
+        } else if (kind == 1) {
+            int start = 2 + static_cast<int>((next_prng(rng) >> 16) % 3);
+            ans = start * 16;
+            d1 = ans - start * 4;
+            d2 = ans + start * 4;
+            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?",
+                          start, start * 2, start * 4, start * 8);
+        } else {
+            int start = 2 + static_cast<int>((next_prng(rng) >> 16) % 6);
+            int t1 = start;
+            int t2 = t1 + 2;
+            int t3 = t2 + 4;
+            int t4 = t3 + 6;
+            ans = t4 + 8;
+            d1 = t4 + 6;
+            d2 = t4 + 10;
+            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?", t1, t2, t3, t4);
+        }
+        q.prompt = buf;
+    } else {
+        q.category = "RETO FINAL";
+        int kind = static_cast<int>((next_prng(rng) >> 16) % 3);
+        if (kind == 0) {
+            int mult = 2 + static_cast<int>((next_prng(rng) >> 16) % 8);
+            int base = mult * 20;
+            ans = base / 4;
+            d1 = ans + 5;
+            d2 = ans - 5;
+            std::snprintf(buf, sizeof(buf), "25%% de %d = ?", base);
+        } else if (kind == 1) {
+            int a = 5 + static_cast<int>((next_prng(rng) >> 16) % 5);
+            int b = 4 + static_cast<int>((next_prng(rng) >> 16) % 5);
+            int c = 3 + static_cast<int>((next_prng(rng) >> 16) % 8);
+            ans = a * b + c;
+            d1 = a * b - c;
+            d2 = ans + 4;
+            std::snprintf(buf, sizeof(buf), "%d x %d + %d = ?", a, b, c);
+        } else {
+            int a = 6 + static_cast<int>((next_prng(rng) >> 16) % 6);
+            int b = 5 + static_cast<int>((next_prng(rng) >> 16) % 5);
+            int c = 4 + static_cast<int>((next_prng(rng) >> 16) % 9);
+            ans = a * b - c;
+            d1 = ans + 3;
+            d2 = ans - 4;
+            std::snprintf(buf, sizeof(buf), "%d x %d - %d = ?", a, b, c);
+        }
+        q.prompt = buf;
+    }
+
+    if (d1 == ans || d1 <= 0) d1 = ans + 3;
+    if (d2 == ans || d2 == d1 || d2 <= 0) d2 = ans + 7;
+
+    int vals[3] = {ans, d1, d2};
+    int correct_pos = static_cast<int>((next_prng(rng) >> 16) % 3);
+    std::swap(vals[0], vals[correct_pos]);
+    q.correct_idx = correct_pos;
+    for (int i = 0; i < 3; ++i) {
+        q.options[i] = std::to_string(vals[i]);
+    }
+    return q;
+}
+
+void AppController::start_break_challenge() {
+    if (!state_.break_reward_available) return;
+    uint32_t seed = static_cast<uint32_t>(hal_.get_epoch_seconds()) ^
+                    static_cast<uint32_t>(stats_.total_sessions * 2654435761u) ^
+                    static_cast<uint32_t>(stats_.crates_opened * 40503u + 17u);
+    state_.challenge_seed = (seed == 0) ? 1337u : seed;
+    state_.challenge_round = 0;
+    state_.challenge_selected = 0;
+    state_.challenge_score = 0;
+    state_.challenge_last_xp = 0;
+    state_.crate_opened = false;
+    state_.screen = ScreenMode::BREAK_CHALLENGE;
+    mark_dirty(false);
+}
+
+void AppController::submit_challenge_answer() {
+    ChallengeQuestion q = current_challenge_question();
+    if (state_.challenge_selected == q.correct_idx) {
+        state_.challenge_score++;
+    }
+    state_.challenge_round++;
+    state_.challenge_selected = 0;
+
+    if (state_.challenge_round >= 3) {
+        int xp = state_.challenge_score * 5;
+        state_.challenge_last_xp = xp;
+        stats_.bonsai_xp += xp;
+        if (state_.challenge_score >= 2) {
+            stats_.challenges_won++;
+        }
+        Storage::save_stats(hal_, stats_);
+        state_.break_reward_available = false;
+        state_.crate_opened = false;
+        state_.screen = ScreenMode::REWARD_CRATE;
+        mark_dirty(true);
+    } else {
+        mark_dirty(false);
+    }
+}
+
+void AppController::open_reward_crate() {
+    if (state_.crate_opened) return;
+    uint32_t rng = state_.challenge_seed ^
+                   static_cast<uint32_t>(hal_.get_epoch_seconds()) ^
+                   static_cast<uint32_t>((stats_.crates_opened + 1) * 2246822519u);
+    int roll = static_cast<int>((next_prng(rng) >> 16) % 100);
+    int target_tier = 0;
+    if (state_.challenge_score >= 3) {
+        if (roll >= 78) target_tier = 2;
+        else if (roll >= 40) target_tier = 1;
+    } else {
+        if (roll >= 88) target_tier = 2;
+        else if (roll >= 60) target_tier = 1;
+    }
+
+    std::vector<int> pool;
+    for (int i = 0; i < BADGE_COUNT; ++i) {
+        bool owned = (stats_.badges_mask & (1u << i)) != 0;
+        if (!owned && badge_info(i).tier == target_tier) pool.push_back(i);
+    }
+    if (pool.empty()) {
+        for (int i = 0; i < BADGE_COUNT; ++i) {
+            if ((stats_.badges_mask & (1u << i)) == 0) pool.push_back(i);
+        }
+    }
+    if (pool.empty()) {
+        for (int i = 0; i < BADGE_COUNT; ++i) {
+            if (badge_info(i).tier == target_tier) pool.push_back(i);
+        }
+    }
+
+    int chosen = pool[static_cast<size_t>((next_prng(rng) >> 16) % pool.size())];
+    bool is_new = (stats_.badges_mask & (1u << chosen)) == 0;
+    stats_.badges_mask |= (1u << chosen);
+    if (!is_new) {
+        stats_.bonsai_xp += 10;
+    }
+    stats_.crates_opened++;
+    Storage::save_stats(hal_, stats_);
+
+    state_.crate_badge_idx = chosen;
+    state_.crate_badge_is_new = is_new;
+    state_.crate_opened = true;
+    mark_dirty(true);
+}
+
+void AppController::open_bonsai_view(ScreenMode return_to) {
+    state_.bonsai_return_screen = return_to;
+    state_.bonsai_show_collection = false;
+    state_.screen = ScreenMode::BONSAI_VIEW;
+    mark_dirty(false);
 }

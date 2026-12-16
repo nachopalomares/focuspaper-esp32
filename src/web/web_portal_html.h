@@ -244,12 +244,16 @@ function renderAll(){
       ${S.quotes.length>1?`<button class="btn sec sm" onclick="S.quotes.splice(${i},1);saveQuotes()">×</button>`:''}
     </div>`).join('');
   // Stats
+  const bxp=S.stats.bonsai_xp||0;
+  const bstage=bxp>=700?'Jardín Zen':bxp>=350?'Floración':bxp>=150?'Bonsái':bxp>=50?'Brote':'Semilla';
+  let bcnt=0,bm=(S.stats.badges_mask||0)&0xFFF;while(bm){bcnt+=bm&1;bm>>=1;}
   document.getElementById('statsKpis').innerHTML=`
     <div class="card" style="margin:0"><div class="sub">Racha actual</div><strong style="font-size:1.3rem">${S.stats.current_streak_days} días</strong></div>
     <div class="card" style="margin:0"><div class="sub">Mejor racha</div><strong style="font-size:1.3rem">${S.stats.best_streak_days} días</strong></div>
     <div class="card" style="margin:0"><div class="sub">Total sesiones</div><strong style="font-size:1.3rem">${S.stats.total_sessions}</strong></div>
     <div class="card" style="margin:0"><div class="sub">Tiempo total</div><strong style="font-size:1.3rem">${(S.stats.total_minutes/60).toFixed(1)} h</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Abandonos</div><strong style="font-size:1.3rem">${S.stats.total_abandoned||0}</strong></div>`;
+    <div class="card" style="margin:0"><div class="sub">Abandonos</div><strong style="font-size:1.3rem">${S.stats.total_abandoned||0}</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Mi Bonsái</div><strong style="font-size:1.1rem">${bstage} · ${bxp} XP</strong><div class="sub">${bcnt}/12 medallas</div></div>`;
   const hist=S.stats.history.slice(-7);
   const maxS=Math.max(S.config.daily_goal_sessions,...hist.map(h=>h.sessions),1);
   const days=['L','M','X','J','V','S','D'];

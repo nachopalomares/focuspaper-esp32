@@ -41,7 +41,13 @@ SingleButtonHelp help_for_screen(ScreenMode mode) {
         case ScreenMode::FLOWTIME_PAUSED:
             return {"Reanudar flujo", "Terminar y descansar", "Cancelar sin guardar"};
         case ScreenMode::POMODORO_BREAK:
-            return {"Otra frase", "Saltar y estudiar", "Volver a Inicio"};
+            return {"Saltar / Mi Bonsái", "Reto + Caja / Seguir", "Volver a Inicio"};
+        case ScreenMode::BREAK_CHALLENGE:
+            return {"Cambiar opción", "Confirmar respuesta", "Volver al descanso"};
+        case ScreenMode::REWARD_CRATE:
+            return {"Abrir / Ver Bonsái", "Abrir caja / Volver", "Volver al descanso"};
+        case ScreenMode::BONSAI_VIEW:
+            return {"Bonsái / Medallas", "Volver atrás", "Volver atrás"};
         case ScreenMode::TASKS:
             return {"Deslizar tarea", "Enfocar esta tarea", "Volver al Menú"};
         case ScreenMode::POMODORO_EDIT:

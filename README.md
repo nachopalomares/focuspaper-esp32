@@ -12,7 +12,8 @@ Minimalist, distraction-free study & focus companion for **Heltec Wireless Paper
   * **5-Minute Quick Start** (5-minute rule to break procrastination, seamlessly extending into a full block or Flowtime).
   * **Flowtime Mode** (free count-up timer with automatic proportional `1/5` break calculation).
   * **Periodic posture & jaw relaxation alerts** during focus sessions (high-contrast inverted card + silent full e-Paper refresh flash every `5 / 10 / 15` min, configurable in the Web Portal).
-  * **Anti-abandon friction screen** with daily/total abandonment tracking.
+  * **Break-only dopamine loop (Evolving Pixel-Art Bonsai + Mental Express Challenge + Mystery Crate):** completing a focus block unlocks a 3-round mental mini-challenge (*Quick Math, Logic Sequence, Final Challenge*) and a Mystery Crate with **12 collectible pixel-art badges** (*Common, Rare, Epic*) that earn XP to evolve your Bonsai through 5 stages (*Seed → Sprout → Bonsai → Blossom → Zen Garden*). Only playable during breaks so it never distracts you.
+  * **Anti-abandon friction screen** with daily/total abandonment tracking (abandoning reduces your Bonsai's vitality).
 * **Apple Calendar (`.ics` / `webcal://`) sync:** fetches upcoming exams and deadlines from an iCloud public calendar over HTTPS in ~4 s of Wi-Fi (automatically at 04:00 AM or manually via **`3x`**).
 * **Local Web Portal with scannable QR code:** offline embedded HTTP server with zero cloud or external dependencies to manage profiles, tasks, deadlines, quotes (*tough* vs *motivate* tone), CSV export, and 1-click JSON backup.
 

@@ -322,6 +322,11 @@ std::string serialize_stats(const AppStats& stats) {
     os << "  \"total_sessions\": " << stats.total_sessions << ",\n";
     os << "  \"total_minutes\": " << stats.total_minutes << ",\n";
     os << "  \"total_abandoned\": " << stats.total_abandoned << ",\n";
+    os << "  \"bonsai_xp\": " << stats.bonsai_xp << ",\n";
+    os << "  \"bonsai_vitality\": " << stats.bonsai_vitality << ",\n";
+    os << "  \"badges_mask\": " << stats.badges_mask << ",\n";
+    os << "  \"challenges_won\": " << stats.challenges_won << ",\n";
+    os << "  \"crates_opened\": " << stats.crates_opened << ",\n";
     os << "  \"history\": [\n";
     for (size_t i = 0; i < stats.history.size(); ++i) {
         const auto& h = stats.history[i];
@@ -352,6 +357,11 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
         else if (k == "total_sessions") r.read_int(out.total_sessions);
         else if (k == "total_minutes") r.read_int(out.total_minutes);
         else if (k == "total_abandoned") r.read_int(out.total_abandoned);
+        else if (k == "bonsai_xp") r.read_int(out.bonsai_xp);
+        else if (k == "bonsai_vitality") r.read_int(out.bonsai_vitality);
+        else if (k == "badges_mask") r.read_uint32(out.badges_mask);
+        else if (k == "challenges_won") r.read_int(out.challenges_won);
+        else if (k == "crates_opened") r.read_int(out.crates_opened);
         else if (k == "history" && r.consume('[')) {
             while (!r.eof() && r.peek() != ']') {
                 if (!r.consume('{')) break;
@@ -379,6 +389,10 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
         r.consume(',');
     }
     r.consume('}');
+    if (out.bonsai_xp < 0) out.bonsai_xp = 0;
+    if (out.bonsai_vitality < 0) out.bonsai_vitality = 0;
+    if (out.bonsai_vitality > 3) out.bonsai_vitality = 3;
+    out.badges_mask &= 0x0FFFu;
     stats = out;
     return true;
 }

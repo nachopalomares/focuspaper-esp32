@@ -5,9 +5,25 @@
 #include <string>
 #include <vector>
 
+struct ChallengeQuestion {
+    std::string category;
+    std::string prompt;
+    std::string options[3];
+    int correct_idx = 0;
+};
+
+struct BadgeInfo {
+    const char* name;
+    const char* rarity; // "COMÚN", "RARO", "ÉPICO"
+    int tier;           // 0=Común, 1=Raro, 2=Épico
+};
+
 class AppController {
 public:
-    static constexpr int MENU_ITEM_COUNT = 9;
+    static constexpr int MENU_ITEM_COUNT = 10;
+    static constexpr int BADGE_COUNT = 12;
+
+    static const BadgeInfo& badge_info(int idx);
 
     explicit AppController(IPlatformHAL& hal);
 
@@ -33,6 +49,17 @@ public:
     void toggle_task_done(int idx);
     void select_task(int idx);
     bool trigger_sync_now();
+
+    // Break reward: Reto Mental Express + Mystery Crate + Bonsai
+    void start_break_challenge();
+    void submit_challenge_answer();
+    void open_reward_crate();
+    void open_bonsai_view(ScreenMode return_to);
+    ChallengeQuestion current_challenge_question() const;
+    int bonsai_stage() const;
+    const char* bonsai_stage_name() const;
+    void bonsai_stage_bounds(int& out_cur_floor, int& out_next_xp) const;
+    int unlocked_badges_count() const;
 
     // Mutators for Web API
     bool update_config(const AppConfig& new_cfg);

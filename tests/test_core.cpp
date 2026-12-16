@@ -189,6 +189,61 @@ int main() {
     app.tick();
     assert(app.state().posture_alert_active == false);
 
-    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Streak, QR, iCloud .ics) passed!\n";
+    // 10. Break Reward: Reto Mental Express + Mystery Crate + Evolving Bonsai (break-only)
+    int xp_before = app.stats().bonsai_xp;
+    hal.epoch += 15 * 60 + 5; // finish remaining 14 min of Pomodoro -> enters POMODORO_BREAK
+    app.tick();
+    assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+    assert(app.state().break_reward_available == true);
+    assert(app.stats().bonsai_xp == xp_before + 25);
+
+    // Long press on POMODORO_BREAK enters BREAK_CHALLENGE
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().screen == ScreenMode::BREAK_CHALLENGE);
+    assert(app.state().challenge_round == 0);
+
+    // Answer all 3 rounds correctly
+    for (int r = 0; r < 3; ++r) {
+        ChallengeQuestion q = app.current_challenge_question();
+        assert(!q.prompt.empty());
+        while (app.state().challenge_selected != q.correct_idx) {
+            app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+        }
+        UiRenderer::render(app, canvas);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    }
+    assert(app.state().screen == ScreenMode::REWARD_CRATE);
+    assert(app.state().crate_opened == false);
+    assert(app.state().challenge_score == 3);
+    assert(app.state().break_reward_available == false);
+    assert(app.stats().bonsai_xp == xp_before + 25 + 15);
+    UiRenderer::render(app, canvas);
+
+    // Open mystery crate with L -> unlocks badge & increments crates_opened
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().crate_opened == true);
+    assert(app.stats().crates_opened == 1);
+    assert(app.unlocked_badges_count() == 1);
+    UiRenderer::render(app, canvas);
+
+    // Press 1x -> Bonsai view, 1x -> Collection grid, 2x -> back to POMODORO_BREAK
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().screen == ScreenMode::BONSAI_VIEW);
+    assert(app.state().bonsai_show_collection == false);
+    UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().bonsai_show_collection == true);
+    UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+    assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+
+    // Abandoning a Pomodoro reduces bonsai_vitality
+    app.start_focus();
+    int vit_before = app.stats().bonsai_vitality;
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // CONFIRM_ABANDON
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});   // Rendirme
+    assert(app.stats().bonsai_vitality == vit_before - 1);
+
+    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Streak, QR, iCloud .ics) passed!\n";
     return 0;
 }

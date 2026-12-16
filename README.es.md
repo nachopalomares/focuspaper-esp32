@@ -12,7 +12,8 @@ Compañero minimalista de estudio y concentración para **Heltec Wireless Paper 
   * **Arranque rápido 5 min** (regla de los 5 min para romper la pereza, con extensión directa a bloque completo o Flowtime).
   * **Modo Flowtime** (cronómetro libre hacia arriba con cálculo automático de descanso proporcional `1/5`).
   * **Avisos periódicos de postura y mandíbula** durante las sesiones de enfoque (tarjeta negra de alto contraste + parpadeo silencioso de refresco completo cada `5 / 10 / 15` min, configurable desde el Portal Web).
-  * **Pantalla anti-abandono (`¿TE RINDES YA?`)** con registro de abandonos en estadísticas.
+  * **Recompensa de descanso sin móvil (Bonsái pixel-art + Reto Mental Express + Caja Sorpresa):** al completar un bloque se desbloquea en el descanso un reto de 3 rondas (*Cálculo, Secuencia lógica, Reto final*) y una Caja Sorpresa con **12 medallas coleccionables pixel-art** (*Común, Raro, Épico*) que dan XP para evolucionar tu Bonsái en 5 fases (*Semilla → Brote → Bonsái → Floración → Jardín Zen*). Solo jugable durante los descansos.
+  * **Pantalla anti-abandono (`¿TE RINDES YA?`)** con registro de abandonos en estadísticas (rendirse resta vitalidad al Bonsái).
 * **Sincronización con Apple Calendar (`.ics` / `webcal://`):** descarga tus exámenes y entregas futuras desde iCloud en ~4 s de Wi-Fi (cada madrugada a las 04:00 AM o manualmente con **`3x`**).
 * **Portal Web Local con QR escaneable:** servidor HTTP embebido sin nube ni dependencias externas para gestionar perfiles, tareas, entregas, frases (tono *presión* o *motivación*), estadísticas en CSV y backup JSON.
 

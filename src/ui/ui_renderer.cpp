@@ -1,4 +1,5 @@
 #include "ui/ui_renderer.h"
+#include "ui/pixel_art.h"
 #include "ui/qr_tiny.h"
 #include <algorithm>
 #include <cstdio>
@@ -112,7 +113,7 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
     draw_top_bar(c, "MENÚ PRINCIPAL", cnt, app.last_sensors(), false);
 
     const auto& prof = app.config().current_profile();
-    char b_pomo[16], b_tasks[16], b_dl[16], b_stats[16];
+    char b_pomo[16], b_tasks[16], b_dl[16], b_bonsai[16], b_stats[16];
     std::snprintf(b_pomo, sizeof(b_pomo), "%d/%d", prof.focus_min, prof.short_break_min);
     int done_t = 0;
     for (const auto& t : app.tasks()) if (t.done) done_t++;
@@ -121,6 +122,8 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
     app.nearest_deadline(dleft);
     if (dleft >= 0) std::snprintf(b_dl, sizeof(b_dl), "%dd", dleft);
     else            std::snprintf(b_dl, sizeof(b_dl), "%zu", app.deadlines().size());
+    std::snprintf(b_bonsai, sizeof(b_bonsai), "Nv.%d·%d/12",
+                  app.bonsai_stage() + 1, app.unlocked_badges_count());
     std::snprintf(b_stats, sizeof(b_stats), "R:%dd", app.effective_streak_days());
 
     struct MenuRow { const char* label; const char* badge; };
@@ -131,6 +134,7 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
         {"Tareas de hoy",         b_tasks},
         {"Ajustar Pomodoro",      "Edit"},
         {"Exámenes y entregas",   b_dl},
+        {"Mi Bonsái y medallas",  b_bonsai},
         {"Estadísticas y racha",  b_stats},
         {"Portal Web Wi-Fi",      "QR"},
         {"Volver a Inicio",       "Home"}
@@ -360,13 +364,172 @@ void render_break(const AppController& app, Canvas1Bit& c) {
 
     const auto& q = app.active_quote();
     std::string quoted = "“" + q.text + "”";
-    int lines = c.draw_text_wrapped(104, 21, 140, 4, 15, quoted, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
-    if (!q.author.empty()) {
-        int ay = std::min(88, 21 + lines * 15 + 2);
-        c.draw_text_right(244, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
+    if (st.break_reward_available) {
+        c.fill_round_rect(104, 21, 140, 22, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(174, 26, "RETO + CAJA LISTOS", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text_wrapped(104, 47, 140, 3, 14, quoted, FontStyle::UI, false, Canvas1Bit::BLACK);
+        draw_special_dock(c, "Saltar", "Reto + Caja");
+    } else {
+        int lines = c.draw_text_wrapped(104, 21, 140, 4, 15, quoted, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
+        if (!q.author.empty()) {
+            int ay = std::min(88, 21 + lines * 15 + 2);
+            c.draw_text_right(244, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
+        }
+        draw_special_dock(c, "Mi Bonsái", "Seguir ya");
     }
+}
 
-    draw_special_dock(c, "Otra frase", "Saltar y estudiar");
+void render_break_challenge(const AppController& app, Canvas1Bit& c) {
+    const auto& st = app.state();
+    ChallengeQuestion q = app.current_challenge_question();
+
+    char hdr[28], right_hdr[20];
+    std::snprintf(hdr, sizeof(hdr), "RETO EXPRESS %d/3", st.challenge_round + 1);
+    std::snprintf(right_hdr, sizeof(right_hdr), "Bien: %d/%d", st.challenge_score, st.challenge_round);
+    draw_top_bar(c, hdr, right_hdr, app.last_sensors(), true);
+
+    c.draw_text_centered(W / 2, 21, q.category, FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+
+    // Question card
+    c.draw_round_rect(12, 36, W - 24, 34, 3, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 46, q.prompt, FontStyle::QUOTE, Canvas1Bit::BLACK);
+
+    // 3 crisp answer pills (standard 1x move / L confirm / 2x exit -> no dock needed!)
+    const int pill_w = 72;
+    const int pill_h = 30;
+    const int start_x = 10;
+    const int gap = 7;
+    const int py = 80;
+    for (int i = 0; i < 3; ++i) {
+        int px = start_x + i * (pill_w + gap);
+        bool sel = (st.challenge_selected == i);
+        if (sel) c.fill_round_rect(px, py, pill_w, pill_h, 3, Canvas1Bit::BLACK);
+        else     c.draw_round_rect(px, py, pill_w, pill_h, 3, Canvas1Bit::BLACK);
+        c.draw_text_centered(px + pill_w / 2, py + 8, q.options[i], FontStyle::QUOTE,
+                             sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK);
+    }
+}
+
+void render_reward_crate(const AppController& app, Canvas1Bit& c) {
+    const auto& st = app.state();
+    char right_hdr[20];
+    std::snprintf(right_hdr, sizeof(right_hdr), "%d/12 medallas", app.unlocked_badges_count());
+
+    if (!st.crate_opened) {
+        draw_top_bar(c, "CAJA SORPRESA", right_hdr, app.last_sensors(), true);
+
+        // Left: 48x48 pixel-art Mystery Crate
+        c.draw_round_rect(12, 24, 64, 64, 3, Canvas1Bit::BLACK);
+        PixelArt::draw_mystery_crate(c, 20, 32, 3, Canvas1Bit::BLACK);
+
+        // Right: Challenge summary + CTA
+        char score_buf[36];
+        std::snprintf(score_buf, sizeof(score_buf), "Reto: %d/3 · +%d XP",
+                      st.challenge_score, st.challenge_last_xp);
+        c.draw_text(86, 26, "¡BIEN HECHO!", FontStyle::QUOTE, Canvas1Bit::BLACK);
+        c.draw_text(86, 46, score_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+        c.fill_round_rect(86, 65, 154, 23, 3, Canvas1Bit::BLACK);
+        c.draw_text_centered(163, 71, "Pulsa L · Abrir caja", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+
+        c.draw_text_centered(W / 2, 102, "Tu Bonsái ha ganado experiencia", FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        const BadgeInfo& b = AppController::badge_info(st.crate_badge_idx);
+        draw_top_bar(c, "¡RECOMPENSA!", right_hdr, app.last_sensors(), true);
+
+        // Left: 36x36 pixel-art badge in double frame
+        c.draw_round_rect(12, 24, 60, 60, 3, Canvas1Bit::BLACK);
+        c.draw_round_rect(15, 27, 54, 54, 2, Canvas1Bit::BLACK);
+        PixelArt::draw_badge(c, 24, 36, st.crate_badge_idx, 3, Canvas1Bit::BLACK);
+
+        // Right: rarity pill, badge name, new/bonus, bonsai xp
+        c.fill_round_rect(82, 24, 58, 16, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(111, 25, b.rarity, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text(146, 25, st.crate_badge_is_new ? "¡NUEVA!" : "+10 XP extra",
+                    FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+
+        c.draw_text(82, 45, b.name, FontStyle::QUOTE, Canvas1Bit::BLACK);
+
+        char xp_buf[36];
+        std::snprintf(xp_buf, sizeof(xp_buf), "Bonsái: %s (%d XP)",
+                      app.bonsai_stage_name(), app.stats().bonsai_xp);
+        c.draw_text(82, 67, xp_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+        draw_special_dock(c, "Mi Bonsái", "Seguir descanso");
+    }
+}
+
+void render_bonsai_view(const AppController& app, Canvas1Bit& c) {
+    const auto& st = app.state();
+    const auto& stats = app.stats();
+    char right_hdr[20];
+    std::snprintf(right_hdr, sizeof(right_hdr), "%d/12 medallas", app.unlocked_badges_count());
+
+    if (!st.bonsai_show_collection) {
+        draw_top_bar(c, "MI BONSÁI", right_hdr, app.last_sensors(), false);
+
+        // Left: 48x48 pixel-art Bonsai + 3 vitality hearts below
+        c.draw_round_rect(10, 21, 64, 62, 3, Canvas1Bit::BLACK);
+        PixelArt::draw_bonsai_stage(c, 18, 28, app.bonsai_stage(), 2, Canvas1Bit::BLACK);
+
+        int hx = 28;
+        for (int i = 0; i < 3; ++i) {
+            PixelArt::draw_heart(c, hx + i * 11, 88, i < stats.bonsai_vitality, Canvas1Bit::BLACK);
+        }
+
+        // Right: stage name, XP bar, stats, anti-distraction reminder
+        int floor_xp = 0, next_xp = 50;
+        app.bonsai_stage_bounds(floor_xp, next_xp);
+        char lvl_buf[32];
+        std::snprintf(lvl_buf, sizeof(lvl_buf), "Nv.%d · %s",
+                      app.bonsai_stage() + 1, app.bonsai_stage_name());
+        c.draw_text(84, 22, lvl_buf, FontStyle::QUOTE, Canvas1Bit::BLACK);
+
+        float ratio = 1.0f;
+        char xp_buf[32];
+        if (app.bonsai_stage() < 4 && next_xp > floor_xp) {
+            ratio = static_cast<float>(stats.bonsai_xp - floor_xp) /
+                    static_cast<float>(next_xp - floor_xp);
+            std::snprintf(xp_buf, sizeof(xp_buf), "%d / %d XP", stats.bonsai_xp, next_xp);
+        } else {
+            std::snprintf(xp_buf, sizeof(xp_buf), "%d XP · MÁX", stats.bonsai_xp);
+        }
+        c.draw_progress_bar(84, 42, 156, 11, ratio, Canvas1Bit::BLACK);
+        c.draw_text(84, 56, xp_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+        char ch_buf[36];
+        std::snprintf(ch_buf, sizeof(ch_buf), "Retos: %d · Cajas: %d",
+                      stats.challenges_won, stats.crates_opened);
+        c.draw_text(84, 71, ch_buf, FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text(84, 85, "Reto + Caja al acabar bloque", FontStyle::UI, Canvas1Bit::BLACK);
+
+        draw_special_dock(c, "Ver medallas", "Volver");
+    } else {
+        draw_top_bar(c, "COLECCIÓN", right_hdr, app.last_sensors(), false);
+
+        // 4 x 3 grid of 12 pixel-art badges
+        const int cell_w = 59;
+        const int cell_h = 26;
+        const int start_x = 4;
+        const int start_y = 20;
+        for (int i = 0; i < AppController::BADGE_COUNT; ++i) {
+            int col = i % 4;
+            int row = i / 4;
+            int cx = start_x + col * (cell_w + 2);
+            int cy = start_y + row * (cell_h + 2);
+            bool owned = (stats.badges_mask & (1u << i)) != 0;
+            c.draw_round_rect(cx, cy, cell_w, cell_h, 2, Canvas1Bit::BLACK);
+            if (owned) {
+                PixelArt::draw_badge(c, cx + 3, cy + 7, i, 1, Canvas1Bit::BLACK);
+                c.draw_text(cx + 17, cy + 7, AppController::badge_info(i).name, FontStyle::UI, Canvas1Bit::BLACK);
+            } else {
+                PixelArt::draw_badge_locked(c, cx + 3, cy + 7, 1, Canvas1Bit::BLACK);
+                c.draw_text(cx + 19, cy + 7, "???", FontStyle::UI, Canvas1Bit::BLACK);
+            }
+        }
+
+        draw_special_dock(c, "Ver Bonsái", "Volver");
+    }
 }
 
 void render_tasks(const AppController& app, Canvas1Bit& c) {
@@ -620,6 +783,9 @@ void render(const AppController& app, Canvas1Bit& canvas) {
         case ScreenMode::CONFIRM_ABANDON: render_confirm_abandon(app, canvas); break;
         case ScreenMode::WARMUP_DONE:     render_warmup_done(app, canvas); break;
         case ScreenMode::POMODORO_BREAK:  render_break(app, canvas); break;
+        case ScreenMode::BREAK_CHALLENGE: render_break_challenge(app, canvas); break;
+        case ScreenMode::REWARD_CRATE:    render_reward_crate(app, canvas); break;
+        case ScreenMode::BONSAI_VIEW:     render_bonsai_view(app, canvas); break;
         case ScreenMode::FLOWTIME_FOCUS:  render_flowtime(app, canvas, false); break;
         case ScreenMode::FLOWTIME_PAUSED: render_flowtime(app, canvas, true); break;
         case ScreenMode::TASKS:           render_tasks(app, canvas); break;
