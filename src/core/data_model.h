@@ -56,6 +56,7 @@ struct AppConfig {
     int daily_goal_sessions = 6;
     int idle_refresh_min = 30;       // No clock -> 30 min quote rotation = 4-6+ months battery!
     int web_timeout_min = 5;
+    int posture_reminder_min = 10;   // Periodic jaw/shoulders/posture check during focus (0 = off)
     QuoteMode quote_mode = QuoteMode::AUTO;
 
     // Nightly ~4s Wi-Fi sync (NTP clock + optional Apple iCloud .ics calendar)
@@ -118,6 +119,8 @@ struct SessionState {
     int selected_deadline_idx = 0;
     int edit_field_idx = 0;           // 0=Focus, 1=Short, 2=Long, 3=Cycles, 4=Profile
     int active_quote_idx = 0;
+    int posture_tip_idx = 0;
+    bool posture_alert_active = false;
     int partial_refresh_count = 0;
     uint32_t last_nightly_sync_day_key = 0;
     uint64_t last_tick_epoch = 0;

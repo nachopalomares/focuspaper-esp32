@@ -174,6 +174,21 @@ int main() {
     assert(app.deadlines()[0].target_day_key == 20261220);
     assert(app.deadlines()[1].title == "Entrega Final, Parte 2"); // Escaped comma unescaped!
 
-    std::cout << "[OK] All FocusPaper tests (Warmup 5m, Anti-Abandon, Streak, QR, iCloud .ics, 1x/L/2x) passed!\n";
+    // 9. Periodic posture & jaw relaxation reminder at minute 10 of a Pomodoro, auto-clears at minute 11
+    app.start_focus(); // 25 min
+    bool full = false;
+    assert(app.consume_render_request(full));
+    assert(!app.state().posture_alert_active);
+    hal.epoch += 10 * 60 + 1; // 10 min elapsed -> triggers posture card + full refresh!
+    app.tick();
+    assert(app.state().posture_alert_active == true);
+    assert(app.consume_render_request(full) && full == true);
+    UiRenderer::render(app, canvas);
+
+    hal.epoch += 60; // minute 11 -> auto-clears back to active task card
+    app.tick();
+    assert(app.state().posture_alert_active == false);
+
+    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Streak, QR, iCloud .ics) passed!\n";
     return 0;
 }

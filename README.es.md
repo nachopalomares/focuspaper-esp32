@@ -11,6 +11,7 @@ Compañero minimalista de estudio y concentración para **Heltec Wireless Paper 
   * **Pomodoro configurable en el propio dispositivo** (*Enfoque, Descanso corto, Descanso largo, Ciclos y Perfil*).
   * **Arranque rápido 5 min** (regla de los 5 min para romper la pereza, con extensión directa a bloque completo o Flowtime).
   * **Modo Flowtime** (cronómetro libre hacia arriba con cálculo automático de descanso proporcional `1/5`).
+  * **Avisos periódicos de postura y mandíbula** durante las sesiones de enfoque (tarjeta negra de alto contraste + parpadeo silencioso de refresco completo cada `5 / 10 / 15` min, configurable desde el Portal Web).
   * **Pantalla anti-abandono (`¿TE RINDES YA?`)** con registro de abandonos en estadísticas.
 * **Sincronización con Apple Calendar (`.ics` / `webcal://`):** descarga tus exámenes y entregas futuras desde iCloud en ~4 s de Wi-Fi (cada madrugada a las 04:00 AM o manualmente con **`3x`**).
 * **Portal Web Local con QR escaneable:** servidor HTTP embebido sin nube ni dependencias externas para gestionar perfiles, tareas, entregas, frases (tono *presión* o *motivación*), estadísticas en CSV y backup JSON.

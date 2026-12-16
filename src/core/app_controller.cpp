@@ -295,6 +295,7 @@ void AppController::start_focus() {
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = (state_.remaining_seconds + 59) / 60;
     state_.just_completed_block = false;
+    state_.posture_alert_active = false;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -320,6 +321,7 @@ void AppController::start_warmup() {
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = 5;
     state_.just_completed_block = false;
+    state_.posture_alert_active = false;
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
@@ -351,6 +353,7 @@ void AppController::start_flowtime(int initial_minutes) {
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = std::max(0, initial_minutes);
     state_.just_completed_block = false;
+    state_.posture_alert_active = false;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -696,7 +699,23 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
                 if (display_min != state_.last_rendered_minute) {
                     state_.last_rendered_minute = display_min;
                     sensors_ = hal_.read_sensors();
-                    mark_dirty(false);
+                    bool trigger_posture = false;
+                    if (state_.screen == ScreenMode::POMODORO_FOCUS &&
+                        config_.posture_reminder_min > 0 && !state_.is_warmup) {
+                        int elapsed_min = (state_.total_block_seconds - state_.remaining_seconds) / 60;
+                        if (elapsed_min > 0 && (elapsed_min % config_.posture_reminder_min == 0)) {
+                            trigger_posture = true;
+                        }
+                    }
+                    if (trigger_posture) {
+                        state_.posture_alert_active = true;
+                        state_.posture_tip_idx = (state_.posture_tip_idx + 1) % 4;
+                        // Full e-Paper flash catches your peripheral vision silently!
+                        mark_dirty(true);
+                    } else {
+                        state_.posture_alert_active = false;
+                        mark_dirty(false);
+                    }
                 }
             }
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
@@ -709,7 +728,15 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             if (display_min != state_.last_rendered_minute) {
                 state_.last_rendered_minute = display_min;
                 sensors_ = hal_.read_sensors();
-                mark_dirty(false);
+                if (config_.posture_reminder_min > 0 &&
+                    display_min > 0 && (display_min % config_.posture_reminder_min == 0)) {
+                    state_.posture_alert_active = true;
+                    state_.posture_tip_idx = (state_.posture_tip_idx + 1) % 4;
+                    mark_dirty(true);
+                } else {
+                    state_.posture_alert_active = false;
+                    mark_dirty(false);
+                }
             }
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         }

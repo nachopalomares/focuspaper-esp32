@@ -3,6 +3,7 @@
   "daily_goal_sessions": 6,
   "idle_refresh_min": 30,
   "web_timeout_min": 5,
+  "posture_reminder_min": 10,
   "quote_mode": 0,
   "nightly_sync_enabled": true,
   "nightly_sync_hour": 4,

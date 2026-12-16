@@ -11,6 +11,7 @@ Minimalist, distraction-free study & focus companion for **Heltec Wireless Paper
   * **On-device configurable Pomodoro** (*Focus, Short Break, Long Break, Cycles, and Profile*).
   * **5-Minute Quick Start** (5-minute rule to break procrastination, seamlessly extending into a full block or Flowtime).
   * **Flowtime Mode** (free count-up timer with automatic proportional `1/5` break calculation).
+  * **Periodic posture & jaw relaxation alerts** during focus sessions (high-contrast inverted card + silent full e-Paper refresh flash every `5 / 10 / 15` min, configurable in the Web Portal).
   * **Anti-abandon friction screen** with daily/total abandonment tracking.
 * **Apple Calendar (`.ics` / `webcal://`) sync:** fetches upcoming exams and deadlines from an iCloud public calendar over HTTPS in ~4 s of Wi-Fi (automatically at 04:00 AM or manually via **`3x`**).
 * **Local Web Portal with scannable QR code:** offline embedded HTTP server with zero cloud or external dependencies to manage profiles, tasks, deadlines, quotes (*tough* vs *motivate* tone), CSV export, and 1-click JSON backup.

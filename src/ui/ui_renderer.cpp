@@ -156,6 +156,21 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
     draw_scrollbar(c, 242, 20, 98, AppController::MENU_ITEM_COUNT, visible, start);
 }
 
+void draw_posture_card(Canvas1Bit& c, int y, int h, int tip_idx) {
+    struct PostureTip { const char* title; const char* body; };
+    static const PostureTip TIPS[4] = {
+        {"SUELTA HOMBROS",   "Baja los hombros, separa los dientes y respira."},
+        {"RELAJA MANDÍBULA", "Despega los dientes, lengua suave, cara relajada."},
+        {"REVISA POSTURA",   "Espalda recta, cuello largo y hombros abajo."},
+        {"BAJA HOMBROS",     "Aléjalos de las orejas. Suelta la mandíbula."}
+    };
+    const auto& tip = TIPS[tip_idx & 3];
+    c.fill_round_rect(108, y, 136, h, 2, Canvas1Bit::BLACK);
+    c.draw_text(114, y + 3, tip.title, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+    c.draw_hline(114, y + 15, 124, Canvas1Bit::WHITE);
+    c.draw_text_wrapped(114, y + 18, 124, 3, 12, tip.body, FontStyle::UI, false, Canvas1Bit::WHITE);
+}
+
 void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
     const auto& st = app.state();
     const auto& prof = app.config().current_profile();
@@ -207,13 +222,17 @@ void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
     std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", static_cast<int>(elapsed_ratio * 100.0f + 0.5f));
     c.draw_text_right(244, 22, pct_buf, FontStyle::UI, Canvas1Bit::BLACK);
 
-    c.draw_round_rect(108, 39, 136, 59, 2, Canvas1Bit::BLACK);
-    c.draw_text(114, 43, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
-    const TaskItem* task = app.active_task();
-    if (task) {
-        c.draw_text_wrapped(114, 57, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    if (st.posture_alert_active && !paused) {
+        draw_posture_card(c, 39, 59, st.posture_tip_idx);
     } else {
-        c.draw_text(114, 60, "Sesión libre", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_round_rect(108, 39, 136, 59, 2, Canvas1Bit::BLACK);
+        c.draw_text(114, 43, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+        const TaskItem* task = app.active_task();
+        if (task) {
+            c.draw_text_wrapped(114, 57, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+        } else {
+            c.draw_text(114, 60, "Sesión libre", FontStyle::UI, Canvas1Bit::BLACK);
+        }
     }
 
     if (paused) draw_special_dock(c, "Cambiar perfil", "Reanudar");
@@ -292,13 +311,17 @@ void render_flowtime(const AppController& app, Canvas1Bit& c, bool paused) {
     std::snprintf(sug_buf, sizeof(sug_buf), "Descanso (1/5): %d min", sug_break);
     c.draw_text_centered(176, 22, sug_buf, FontStyle::UI, Canvas1Bit::WHITE);
 
-    c.draw_round_rect(108, 41, 136, 58, 2, Canvas1Bit::BLACK);
-    c.draw_text(114, 45, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
-    const TaskItem* task = app.active_task();
-    if (task) {
-        c.draw_text_wrapped(114, 59, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    if (st.posture_alert_active && !paused) {
+        draw_posture_card(c, 41, 58, st.posture_tip_idx);
     } else {
-        c.draw_text(114, 62, "Flujo libre", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_round_rect(108, 41, 136, 58, 2, Canvas1Bit::BLACK);
+        c.draw_text(114, 45, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+        const TaskItem* task = app.active_task();
+        if (task) {
+            c.draw_text_wrapped(114, 59, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+        } else {
+            c.draw_text(114, 62, "Flujo libre", FontStyle::UI, Canvas1Bit::BLACK);
+        }
     }
 
     draw_special_dock(c, paused ? "Reanudar" : "Pausar", "Ir a descanso");

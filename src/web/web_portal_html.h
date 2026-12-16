@@ -154,6 +154,14 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
           </select>
         </label>
         <label>Auto-apagado Wi-Fi (min)<input type="number" id="webTimeout" min="1" max="30"></label>
+        <label>Aviso postura / mandíbula
+          <select id="postureMin">
+            <option value="0">Desactivado</option>
+            <option value="5">Cada 5 min</option>
+            <option value="10">Cada 10 min (recomendado)</option>
+            <option value="15">Cada 15 min</option>
+          </select>
+        </label>
         <label>Sync nocturna NTP (~3s/día)
           <select id="nightlySync">
             <option value="true">Activada (hora exacta)</option>
@@ -204,6 +212,7 @@ function renderAll(){
   document.getElementById('idleRefresh').value=String(S.config.idle_refresh_min);
   document.getElementById('quoteMode').value=String(S.config.quote_mode||0);
   document.getElementById('webTimeout').value=S.config.web_timeout_min;
+  document.getElementById('postureMin').value=String(S.config.posture_reminder_min??10);
   document.getElementById('nightlySync').value=String(S.config.nightly_sync_enabled);
   document.getElementById('nightlyHour').value=S.config.nightly_sync_hour;
   document.getElementById('wifiSsid').value=S.config.wifi_ssid||'';
@@ -254,6 +263,7 @@ async function saveConfig(){
   S.config.idle_refresh_min=+document.getElementById('idleRefresh').value||30;
   S.config.quote_mode=+document.getElementById('quoteMode').value||0;
   S.config.web_timeout_min=+document.getElementById('webTimeout').value||5;
+  S.config.posture_reminder_min=+document.getElementById('postureMin').value;
   S.config.nightly_sync_enabled=document.getElementById('nightlySync').value==='true';
   S.config.nightly_sync_hour=+document.getElementById('nightlyHour').value||4;
   S.config.wifi_ssid=document.getElementById('wifiSsid').value;

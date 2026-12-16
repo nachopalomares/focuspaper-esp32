@@ -16,6 +16,7 @@ AppConfig default_config() {
     cfg.daily_goal_sessions = 6;
     cfg.idle_refresh_min = 30; // No clock -> rotates motivational/tough quotes every 30 min (months of battery!)
     cfg.web_timeout_min = 5;
+    cfg.posture_reminder_min = 10;
     cfg.quote_mode = QuoteMode::AUTO;
     cfg.nightly_sync_enabled = true;
     cfg.nightly_sync_hour = 4;
@@ -75,6 +76,7 @@ std::string serialize_config(const AppConfig& cfg) {
     os << "  \"daily_goal_sessions\": " << cfg.daily_goal_sessions << ",\n";
     os << "  \"idle_refresh_min\": " << cfg.idle_refresh_min << ",\n";
     os << "  \"web_timeout_min\": " << cfg.web_timeout_min << ",\n";
+    os << "  \"posture_reminder_min\": " << cfg.posture_reminder_min << ",\n";
     os << "  \"quote_mode\": " << static_cast<int>(cfg.quote_mode) << ",\n";
     os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
     os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
@@ -112,6 +114,7 @@ bool deserialize_config(const std::string& json, AppConfig& cfg) {
         else if (key == "daily_goal_sessions") r.read_int(parsed.daily_goal_sessions);
         else if (key == "idle_refresh_min") r.read_int(parsed.idle_refresh_min);
         else if (key == "web_timeout_min") r.read_int(parsed.web_timeout_min);
+        else if (key == "posture_reminder_min") r.read_int(parsed.posture_reminder_min);
         else if (key == "quote_mode") {
             int qm = 0;
             if (r.read_int(qm) && qm >= 0 && qm <= 2) parsed.quote_mode = static_cast<QuoteMode>(qm);
@@ -168,6 +171,8 @@ bool deserialize_config(const std::string& json, AppConfig& cfg) {
     if (parsed.idle_refresh_min < 1) parsed.idle_refresh_min = 1;
     if (parsed.idle_refresh_min > 60) parsed.idle_refresh_min = 60;
     if (parsed.web_timeout_min < 1) parsed.web_timeout_min = 5;
+    if (parsed.posture_reminder_min < 0) parsed.posture_reminder_min = 0;
+    if (parsed.posture_reminder_min > 60) parsed.posture_reminder_min = 60;
     if (parsed.nightly_sync_hour < 0 || parsed.nightly_sync_hour > 23) parsed.nightly_sync_hour = 4;
     cfg = parsed;
     return true;
