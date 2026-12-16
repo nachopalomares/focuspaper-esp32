@@ -40,6 +40,15 @@ struct SensorData {
     float battery_v = 4.08f;
     bool usb_powered = false;
     bool time_synced = true;
+
+    // Step in 5% increments above 10% (100, 95, 90, ..., 15), and 1-by-1 at <= 10% (10..0)
+    int display_battery_pct() const {
+        int p = battery_pct;
+        if (p < 0) p = 0;
+        if (p > 100) p = 100;
+        if (p <= 10) return p;
+        return ((p + 4) / 5) * 5;
+    }
 };
 
 struct NetworkInfo {

@@ -19,12 +19,12 @@ void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& rig
     bool fg = inverted ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
     c.draw_text(6, 2, left, FontStyle::UI_BOLD, fg);
 
+    int shown_pct = s.display_battery_pct();
     const int bat_x = 224; // 21px wide (224..244) -> 4 segmented bars
-    c.draw_battery_icon(bat_x, 3, s.battery_pct, s.usb_powered, fg);
+    c.draw_battery_icon(bat_x, 3, shown_pct, s.usb_powered, fg);
 
-    int clamped = std::max(0, std::min(100, s.battery_pct));
     char pct_buf[8];
-    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", clamped);
+    std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", shown_pct);
     int left_end = 6 + c.measure_text_width(left, FontStyle::UI_BOLD);
     int pct_w = c.measure_text_width(pct_buf, FontStyle::UI);
     int mid_w = right_mid.empty() ? 0 : c.measure_text_width(right_mid, FontStyle::UI);
@@ -120,9 +120,10 @@ void render_idle(const AppController& app, Canvas1Bit& c) {
     // Actionable next-task bar at bottom (y=103..120), or low-battery warning if <=15%
     c.draw_dotted_hline(8, 101, W - 16, 4, Canvas1Bit::BLACK);
     const auto& sens = app.last_sensors();
-    if (sens.battery_pct <= 15 && !sens.usb_powered) {
+    int bat_shown = sens.display_battery_pct();
+    if (bat_shown <= 15 && !sens.usb_powered) {
         char low_buf[40];
-        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", sens.battery_pct);
+        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", bat_shown);
         c.fill_round_rect(8, 104, W - 16, 16, 2, Canvas1Bit::BLACK);
         c.draw_text_centered(W / 2, 106, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {
@@ -869,9 +870,10 @@ void render_hibernate(const AppController& app, Canvas1Bit& c) {
 
     c.draw_dotted_hline(8, 101, W - 16, 4, Canvas1Bit::BLACK);
     const auto& sens = app.last_sensors();
-    if (sens.battery_pct <= 15 && !sens.usb_powered) {
+    int bat_shown = sens.display_battery_pct();
+    if (bat_shown <= 15 && !sens.usb_powered) {
         char low_buf[40];
-        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", sens.battery_pct);
+        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", bat_shown);
         c.fill_round_rect(8, 104, W - 16, 16, 2, Canvas1Bit::BLACK);
         c.draw_text_centered(W / 2, 106, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {

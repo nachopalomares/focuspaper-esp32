@@ -263,6 +263,11 @@ int main() {
     assert(app.effective_streak_days() == streak_now);
     assert(!app.streak_broken());
 
-    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Hibernate, Flexible Streak, QR, iCloud .ics) passed!\n";
+    // 12. Battery percentage display stepping (5% steps above 10%, 1-by-1 at <=10%)
+    auto bat = [](int raw) { SensorData s; s.battery_pct = raw; return s.display_battery_pct(); };
+    assert(bat(100) == 100 && bat(96) == 100 && bat(95) == 95 && bat(87) == 90);
+    assert(bat(15) == 15 && bat(11) == 15 && bat(10) == 10 && bat(9) == 9 && bat(1) == 1 && bat(0) == 0);
+
+    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Hibernate, Flexible Streak, Battery, QR, iCloud .ics) passed!\n";
     return 0;
 }

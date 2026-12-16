@@ -20,7 +20,7 @@ HttpResponse handle_request(AppController& app,
         os << "{";
         os << "\"today_sessions\":" << app.today_sessions() << ",";
         os << "\"today_minutes\":" << app.today_minutes() << ",";
-        os << "\"sensors\":{\"battery_pct\":" << s.battery_pct
+        os << "\"sensors\":{\"battery_pct\":" << s.display_battery_pct()
            << ",\"time_synced\":" << (s.time_synced ? "true" : "false") << "},";
         os << "\"config\":" << Storage::serialize_config(app.config()) << ",";
         os << "\"tasks\":" << Storage::serialize_tasks(app.tasks()) << ",";
