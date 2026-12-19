@@ -2,7 +2,7 @@
 
 # FocusPaper
 
-**Minimalist, distraction-free e-Paper study & focus companion for Heltec Wireless Paper / Pala Reader**
+**Minimalist, distraction-free e-Paper study & focus companion for Heltec Wireless Paper (ESP32-S3)**
 
 [![ESP32-S3](https://img.shields.io/badge/MCU-ESP32--S3FN8-E7352C?style=flat-square&logo=espressif&logoColor=white)](https://heltec.org/project/wireless-paper/)
 [![Display](https://img.shields.io/badge/Display-2.13%22_e--Paper_(250%C3%97122)-181818?style=flat-square)](#screenshots)
@@ -20,7 +20,7 @@
 
 ---
 
-**FocusPaper** turns a **Heltec Wireless Paper (ESP32-S3FN8)** / **Pala Reader** into a dedicated, phone-free study desk companion. Designed around a **single physical `PRG` button**, a crisp `250 × 122` 1-bit e-Paper display, and a **1500 mAh** battery with **~20 µA** deep sleep, it runs for months on a single charge — and ships with a **native C++/SDL2 simulator for macOS**.
+**FocusPaper** turns a **Heltec Wireless Paper (ESP32-S3FN8)** into a dedicated, phone-free study desk companion. Designed around a **single physical `PRG` button**, a crisp `250 × 122` 1-bit e-Paper display, and a **1500 mAh** battery with **~20 µA** deep sleep, it runs for months on a single charge — and ships with a **native C++/SDL2 simulator for macOS**.
 
 ## Screenshots
 
@@ -132,7 +132,7 @@ make test    # Run the C++ unit test suite
 
 ---
 
-## Flashing to Heltec Wireless Paper / Pala Reader
+## Flashing to Heltec Wireless Paper
 
 1. Copy `data/config.example.json` to `data/config.json` (or configure everything later from the Local Web Portal in AP mode `FocusPaper-Setup`).
 2. Install [PlatformIO](https://platformio.org/) (`brew install platformio` or the VS Code extension).
@@ -164,7 +164,7 @@ pio run -e heltec_wp_v12 -t uploadfs
 │   ├── web/         # Offline HTTP JSON API & embedded Web Portal UI
 │   └── hal/         # Platform abstraction interface (IPlatformHAL)
 ├── platform/
-│   ├── esp32s3_heltec/  # Heltec Wireless Paper / Pala Reader driver & deep sleep
+│   ├── esp32s3_heltec/  # Heltec Wireless Paper driver & deep sleep
 │   └── native_sim/      # macOS SDL2 simulator + local HTTP server
 ├── data/            # Default LittleFS JSON configs, tasks, deadlines & quotes
 └── tests/           # Unit test suite (make test)

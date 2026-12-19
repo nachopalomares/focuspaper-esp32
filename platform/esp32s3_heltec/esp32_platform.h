@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <string>
 
-// Hardware Abstraction Layer for Heltec Wireless Paper (Pala Reader / Pala One, ESP32-S3FN8)
+// Hardware Abstraction Layer for Heltec Wireless Paper (ESP32-S3FN8)
 class Esp32HeltecPlatform : public IPlatformHAL {
 public:
     Esp32HeltecPlatform();

@@ -1,6 +1,6 @@
 #pragma once
 
-// Exact hardware pinout for Heltec Wireless Paper (ESP32-S3FN8, used in Pala Reader / Pala One)
+// Exact hardware pinout for Heltec Wireless Paper (ESP32-S3FN8)
 // Supports board revisions V1.0, V1.1, V1.1.1, and V1.2 (2.13" 250x122 B/W e-Paper).
 namespace Pins {
     // 2.13" e-Paper SPI interface

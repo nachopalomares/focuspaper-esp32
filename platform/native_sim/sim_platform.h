@@ -74,7 +74,7 @@ private:
     SimButtonTracker prg_btn_;
     SimHttpServer http_;
 
-    // Layout: 250x122 scaled 3x -> 750x366 crisp landscape Pala Reader / Heltec Wireless Paper
+    // Layout: 250x122 scaled 3x -> 750x366 crisp landscape Heltec Wireless Paper
     static constexpr int WIN_W = 840;
     static constexpr int WIN_H = 600;
     static constexpr int EPD_SCALE = 3;
@@ -83,7 +83,7 @@ private:
     static constexpr int EPD_W = DisplaySpec::WIDTH * EPD_SCALE;   // 750
     static constexpr int EPD_H = DisplaySpec::HEIGHT * EPD_SCALE;  // 366
 
-    // Single physical button on the top-right edge of the Pala Reader casing + big click pad
+    // Single physical button on the top-right edge of the Heltec Wireless Paper casing + big click pad
     SDL_Rect edge_prg_rect_{670, 12, 96, 16};
     SDL_Rect main_prg_rect_{26, 444, 152, 74};
 

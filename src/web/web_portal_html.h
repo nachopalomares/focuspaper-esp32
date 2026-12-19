@@ -47,7 +47,7 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
   <header>
     <div>
       <h1>FocusPaper · Heltec 2.13"</h1>
-      <div class="sub">Panel local (Pala Reader / Wireless Paper · 1500 mAh)</div>
+      <div class="sub">Panel local (Heltec Wireless Paper · 1500 mAh)</div>
     </div>
     <div class="pills" id="statusPills"></div>
   </header>

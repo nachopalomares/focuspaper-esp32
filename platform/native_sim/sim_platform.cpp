@@ -81,7 +81,7 @@ bool SimPlatform::init_window() {
         return false;
     }
     window_ = SDL_CreateWindow(
-        "FocusPaper Simulador — Heltec Wireless Paper / Pala Reader (250x122, 1 botón)",
+        "FocusPaper Simulador — Heltec Wireless Paper (250x122, 1 botón)",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         WIN_W, WIN_H, SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI
     );
@@ -412,7 +412,7 @@ void SimPlatform::render_window(const AppController& app) {
     draw_overlay_text(28, 10, "Ultimo gesto: " + last_event_text_, 1,
                       recent ? SDL_Color{132, 232, 172, 255} : SDL_Color{146, 152, 164, 255});
 
-    // Top edge physical PRG button protruding from the Pala Reader casing
+    // Top edge physical PRG button protruding from the Heltec Wireless Paper casing
     SDL_Rect edge = prg_btn_.is_down
         ? SDL_Rect{edge_prg_rect_.x, edge_prg_rect_.y + 4, edge_prg_rect_.w, edge_prg_rect_.h}
         : edge_prg_rect_;
@@ -424,7 +424,7 @@ void SimPlatform::render_window(const AppController& app) {
     SDL_RenderDrawRect(renderer_, &edge);
     draw_overlay_text(edge.x + 16, edge.y + 4, "PRG (IO0)", 1, {24, 26, 28, 255});
 
-    // Sleek 3D-printed matte Pala Reader / Heltec Wireless Paper enclosure
+    // Sleek 3D-printed matte Heltec Wireless Paper enclosure
     SDL_Rect casing{EPD_X - 20, EPD_Y - 16, EPD_W + 40, EPD_H + 32};
     SDL_SetRenderDrawColor(renderer_, 238, 236, 229, 255);
     SDL_RenderFillRect(renderer_, &casing);

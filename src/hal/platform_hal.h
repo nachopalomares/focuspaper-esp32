@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-// Heltec Wireless Paper / Pala Reader has 1 programmable physical button (PRG, GPIO 0)
+// Heltec Wireless Paper has 1 programmable physical button (PRG, GPIO 0)
 enum class ButtonId : uint8_t {
     PRG = 0
 };

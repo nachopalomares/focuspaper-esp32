@@ -22,7 +22,7 @@ int main(int argc, char* argv[]) {
     Canvas1Bit canvas;
     app.init(false);
 
-    std::cout << "=== FocusPaper Simulador — Heltec Wireless Paper / Pala Reader (250x122, 1 botón) ===\n"
+    std::cout << "=== FocusPaper Simulador — Heltec Wireless Paper (250x122, 1 botón) ===\n"
               << "Controles:\n"
               << "  [Espacio] / clic PRG : 1x Corta | 2x Doble | Mantener (Larga)\n"
               << "  [W]                  : Abrir/cerrar Portal Web Local (http://localhost:8080)\n"
