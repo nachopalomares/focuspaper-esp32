@@ -6,11 +6,27 @@
 namespace {
 const EinkFonts::Font& font_for(FontStyle style) {
     switch (style) {
-        case FontStyle::UI_BOLD: return EinkFonts::UI_BOLD;
         case FontStyle::QUOTE:   return EinkFonts::QUOTE_MD;
+        case FontStyle::UI_BOLD:
         case FontStyle::UI:
         default:                 return EinkFonts::UI_SM;
     }
+}
+
+void pop_utf8_char(std::string& s) {
+    if (s.empty()) return;
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
+        s.pop_back();
+    }
+    if (!s.empty()) s.pop_back();
+}
+
+size_t utf8_char_count(const std::string& s) {
+    size_t n = 0;
+    for (unsigned char c : s) {
+        if ((c & 0xC0) != 0x80) ++n;
+    }
+    return n;
 }
 } // namespace
 
@@ -92,6 +108,48 @@ void Canvas1Bit::fill_round_rect(int x, int y, int w, int h, int r, bool white) 
     }
 }
 
+std::string Canvas1Bit::utf8_truncate_chars(const std::string& s, size_t max_chars) {
+    if (max_chars == 0 || s.empty()) return "";
+    size_t i = 0;
+    size_t count = 0;
+    while (i < s.size() && count < max_chars) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {
+            i += 1;
+            count += 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80) {
+                i += 2;
+                count += 1;
+            } else {
+                i += 1;
+            }
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 < s.size() &&
+                (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80) {
+                i += 3;
+                count += 1;
+            } else {
+                i += 1;
+            }
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 < s.size() &&
+                (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 3]) & 0xC0) == 0x80) {
+                i += 4;
+                count += 1;
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    return s.substr(0, i);
+}
+
 std::vector<uint32_t> Canvas1Bit::decode_utf8(const std::string& s) {
     std::vector<uint32_t> out;
     out.reserve(s.size());
@@ -101,16 +159,36 @@ std::vector<uint32_t> Canvas1Bit::decode_utf8(const std::string& s) {
         if (c < 0x80) {
             out.push_back(c);
             i += 1;
-        } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
-            uint32_t cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
-            out.push_back(cp);
-            i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
-            uint32_t cp = ((c & 0x0F) << 12) |
-                          ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
-                          (static_cast<unsigned char>(s[i + 2]) & 0x3F);
-            out.push_back(cp);
-            i += 3;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+                if (cp >= 0x80) out.push_back(cp);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 < s.size() &&
+                (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80) {
+                uint32_t cp = ((c & 0x0F) << 12) |
+                              ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                              (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+                if (cp >= 0x800) out.push_back(cp);
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if ((c & 0xF8) == 0xF0) {
+            // Skip valid 4-byte sequences (e.g., emojis) without corrupting neighboring ASCII
+            if (i + 3 < s.size() &&
+                (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80 &&
+                (static_cast<unsigned char>(s[i + 3]) & 0xC0) == 0x80) {
+                i += 4;
+            } else {
+                i += 1;
+            }
         } else {
             i += 1;
         }
@@ -123,6 +201,7 @@ void Canvas1Bit::draw_prop_glyph(int x, int y, uint32_t cp, FontStyle style, int
     const auto* g = EinkFonts::find_glyph(f, cp);
     if (!g || g->w == 0 || g->h == 0) return;
 
+    const bool bold = (style == FontStyle::UI_BOLD);
     int row_bytes = (g->w + 7) >> 3;
     const uint8_t* data = f.bitmap + g->data_off;
     int base_x = x + g->x_off * scale;
@@ -133,8 +212,10 @@ void Canvas1Bit::draw_prop_glyph(int x, int y, uint32_t cp, FontStyle style, int
             if (data[gy * row_bytes + (gx >> 3)] & (0x80 >> (gx & 7))) {
                 if (scale == 1) {
                     set_pixel(base_x + gx, base_y + gy, white);
+                    if (bold) set_pixel(base_x + gx + 1, base_y + gy, white);
                 } else {
-                    fill_rect(base_x + gx * scale, base_y + gy * scale, scale, scale, white);
+                    fill_rect(base_x + gx * scale, base_y + gy * scale,
+                              bold ? (scale + 1) : scale, scale, white);
                 }
             }
         }
@@ -143,23 +224,31 @@ void Canvas1Bit::draw_prop_glyph(int x, int y, uint32_t cp, FontStyle style, int
 
 int Canvas1Bit::measure_text_width(const std::string& text, FontStyle style, int scale) const {
     const auto& f = font_for(style);
+    const bool bold = (style == FontStyle::UI_BOLD);
     auto cps = decode_utf8(text);
     int w = 0;
     for (uint32_t cp : cps) {
         const auto* g = EinkFonts::find_glyph(f, cp);
-        if (g) w += g->x_adv * scale;
+        if (g) {
+            w += g->x_adv * scale;
+            if (bold && g->w > 0) w += scale;
+        }
     }
     return w;
 }
 
 void Canvas1Bit::draw_text(int x, int y, const std::string& text, FontStyle style, bool white, int scale) {
     const auto& f = font_for(style);
+    const bool bold = (style == FontStyle::UI_BOLD);
     auto cps = decode_utf8(text);
     int cx = x;
     for (uint32_t cp : cps) {
         draw_prop_glyph(cx, y, cp, style, scale, white);
         const auto* g = EinkFonts::find_glyph(f, cp);
-        if (g) cx += g->x_adv * scale;
+        if (g) {
+            cx += g->x_adv * scale;
+            if (bold && g->w > 0) cx += scale;
+        }
     }
 }
 
@@ -179,7 +268,7 @@ int Canvas1Bit::draw_text_wrapped(int x, int y, int max_w, int max_lines, int li
     std::vector<std::string> words;
     std::string cur;
     for (char c : text) {
-        if (c == ' ' || c == '\n') {
+        if (c == ' ' || c == '\n' || c == '\r' || c == '\t') {
             if (!cur.empty()) { words.push_back(cur); cur.clear(); }
         } else {
             cur.push_back(c);
@@ -190,6 +279,7 @@ int Canvas1Bit::draw_text_wrapped(int x, int y, int max_w, int max_lines, int li
     std::vector<std::string> lines;
     std::string line;
     bool truncated = false;
+    bool last_already_ellipsized = false;
     for (size_t i = 0; i < words.size(); ++i) {
         std::string candidate = line.empty() ? words[i] : (line + " " + words[i]);
         if (measure_text_width(candidate, style) <= max_w) {
@@ -198,13 +288,17 @@ int Canvas1Bit::draw_text_wrapped(int x, int y, int max_w, int max_lines, int li
             if (!line.empty()) {
                 lines.push_back(line);
                 line = words[i];
+                last_already_ellipsized = false;
             } else {
+                const bool is_last_line = (static_cast<int>(lines.size()) + 1 == max_lines);
+                const char* dots = (is_last_line && i + 1 < words.size()) ? "..." : "..";
                 std::string trunc = words[i];
-                while (trunc.size() > 3 && measure_text_width(trunc + "..", style) > max_w) {
-                    trunc.pop_back();
+                while (utf8_char_count(trunc) > 1 && measure_text_width(trunc + dots, style) > max_w) {
+                    pop_utf8_char(trunc);
                 }
-                lines.push_back(trunc + "..");
+                lines.push_back(trunc + dots);
                 line.clear();
+                last_already_ellipsized = true;
             }
             if (static_cast<int>(lines.size()) == max_lines) {
                 truncated = !line.empty() || (i + 1 < words.size());
@@ -215,10 +309,10 @@ int Canvas1Bit::draw_text_wrapped(int x, int y, int max_w, int max_lines, int li
     }
     if (!line.empty() && static_cast<int>(lines.size()) < max_lines) {
         lines.push_back(line);
-    } else if (truncated && !lines.empty()) {
+    } else if (truncated && !lines.empty() && !last_already_ellipsized) {
         std::string& last = lines.back();
-        while (last.size() > 3 && measure_text_width(last + "...", style) > max_w) {
-            last.pop_back();
+        while (utf8_char_count(last) > 1 && measure_text_width(last + "...", style) > max_w) {
+            pop_utf8_char(last);
         }
         last += "...";
     }

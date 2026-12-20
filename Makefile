@@ -20,8 +20,10 @@ SIM_SRCS := \
 
 TARGET := build/focuspaper_sim
 TEST_TARGET := build/test_core
+TEST_ASAN_TARGET := build/test_core_asan
+ASAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -g
 
-.PHONY: all run test clean
+.PHONY: all run test test-asan clean
 
 all: $(TARGET)
 
@@ -39,6 +41,12 @@ $(TEST_TARGET): $(CORE_SRCS) $(HDRS) tests/test_core.cpp | build
 
 test: $(TEST_TARGET)
 	./$(TEST_TARGET)
+
+$(TEST_ASAN_TARGET): $(CORE_SRCS) $(HDRS) tests/test_core.cpp | build
+	$(CXX) $(CXXFLAGS) $(ASAN_FLAGS) $(CORE_SRCS) tests/test_core.cpp -o $(TEST_ASAN_TARGET)
+
+test-asan: $(TEST_ASAN_TARGET)
+	./$(TEST_ASAN_TARGET)
 
 clean:
 	rm -rf build

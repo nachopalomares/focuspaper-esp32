@@ -1,8 +1,293 @@
 #include "core/storage.h"
 #include "core/json_tiny.h"
+#include <cctype>
 #include <sstream>
+#include <utility>
 
 namespace Storage {
+
+namespace {
+
+constexpr size_t MAX_WIFI_SSID_LEN   = 32;
+constexpr size_t MAX_WIFI_PASS_LEN   = 64;
+constexpr size_t MAX_ICAL_URL_LEN    = 512;
+constexpr size_t MAX_ICAL_FILTER_LEN = 200;
+constexpr size_t MAX_NAME_LEN        = 64;
+constexpr size_t MAX_TITLE_LEN       = 120;
+constexpr size_t MAX_SUBJECT_CHARS   = 8;
+constexpr size_t MAX_SUBJECT_BYTES   = 32;
+constexpr size_t MAX_QUOTE_LEN       = 240;
+constexpr size_t MAX_PROFILES        = 8;
+constexpr size_t MAX_TASKS           = 40;
+constexpr size_t MAX_DEADLINES       = 40;
+constexpr size_t MAX_QUOTES          = 60;
+constexpr size_t MAX_HISTORY         = 60;
+
+size_t utf8_char_count(const std::string& s) {
+    size_t count = 0;
+    for (unsigned char c : s) {
+        if ((c & 0xC0) != 0x80) ++count;
+    }
+    return count;
+}
+
+bool has_ctrl_chars(const std::string& s) {
+    for (unsigned char c : s) {
+        if (c < 0x20 || c == 0x7F) return true;
+    }
+    return false;
+}
+
+bool starts_with_ci(const std::string& s, const char* prefix) {
+    size_t i = 0;
+    while (prefix[i] != '\0') {
+        if (i >= s.size()) return false;
+        if (std::tolower(static_cast<unsigned char>(s[i])) !=
+            std::tolower(static_cast<unsigned char>(prefix[i]))) {
+            return false;
+        }
+        ++i;
+    }
+    return true;
+}
+
+bool is_valid_ical_url(const std::string& url) {
+    if (url.empty()) return true;
+    if (url.size() > MAX_ICAL_URL_LEN) return false;
+    for (unsigned char c : url) {
+        if (c < 0x21 || c == 0x7F) return false;
+    }
+    size_t scheme_len = 0;
+    if (starts_with_ci(url, "https://")) scheme_len = 8;
+    else if (starts_with_ci(url, "webcal://")) scheme_len = 9;
+    else return false;
+    return url.size() > scheme_len;
+}
+
+std::string mask_ical_url(const std::string& url) {
+    if (url.empty()) return "";
+    size_t scheme_end = url.find("://");
+    if (scheme_end == std::string::npos) return "***";
+    size_t host_start = scheme_end + 3;
+    size_t path_start = url.find('/', host_start);
+    if (path_start == std::string::npos) {
+        return url.substr(0, host_start) + "***";
+    }
+    return url.substr(0, path_start) + "/***";
+}
+
+bool is_masked_ical_url(const std::string& url) {
+    return url == "***" || url.find("/***") != std::string::npos;
+}
+
+bool is_valid_day_key(uint32_t k) {
+    uint32_t year = k / 10000U;
+    uint32_t month = (k / 100U) % 100U;
+    uint32_t day = k % 100U;
+    return year >= 2020U && year <= 2100U &&
+           month >= 1U && month <= 12U &&
+           day >= 1U && day <= 31U;
+}
+
+bool consume_next_or_end(TinyJson::Reader& r, char close_char) {
+    char next = r.peek();
+    if (next == close_char) return true;
+    if (next == ',') {
+        r.consume(',');
+        return true;
+    }
+    return false;
+}
+
+bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool preserve_secrets) {
+    TinyJson::Reader r(json);
+    if (!r.consume('{')) return false;
+
+    const AppConfig prev = cfg;
+    AppConfig parsed = cfg;
+    bool has_profiles = false;
+    bool has_wifi_password = false;
+    bool clear_wifi_password = false;
+    bool has_ical_url = false;
+    bool clear_ical_url = false;
+    std::vector<PomodoroProfile> parsed_profiles;
+
+    while (!r.eof() && r.peek() != '}') {
+        std::string key;
+        if (!r.read_string(key)) return false;
+        if (!r.consume(':')) return false;
+
+        if (key == "active_profile_idx") {
+            if (!r.read_int(parsed.active_profile_idx)) return false;
+        } else if (key == "daily_goal_sessions") {
+            if (!r.read_int(parsed.daily_goal_sessions)) return false;
+        } else if (key == "idle_refresh_min") {
+            if (!r.read_int(parsed.idle_refresh_min)) return false;
+        } else if (key == "web_timeout_min") {
+            if (!r.read_int(parsed.web_timeout_min)) return false;
+        } else if (key == "posture_reminder_min") {
+            if (!r.read_int(parsed.posture_reminder_min)) return false;
+        } else if (key == "streak_grace_days") {
+            if (!r.read_int(parsed.streak_grace_days)) return false;
+        } else if (key == "auto_hibernate_min") {
+            if (!r.read_int(parsed.auto_hibernate_min)) return false;
+        } else if (key == "quote_mode") {
+            int qm = 0;
+            if (!r.read_int(qm)) return false;
+            if (qm >= 0 && qm <= 2) parsed.quote_mode = static_cast<QuoteMode>(qm);
+        } else if (key == "nightly_sync_enabled") {
+            if (!r.read_bool(parsed.nightly_sync_enabled)) return false;
+        } else if (key == "nightly_sync_hour") {
+            if (!r.read_int(parsed.nightly_sync_hour)) return false;
+        } else if (key == "ical_url") {
+            if (!r.read_string(parsed.ical_url)) return false;
+            has_ical_url = true;
+        } else if (key == "ical_filter_keywords") {
+            if (!r.read_string(parsed.ical_filter_keywords)) return false;
+        } else if (key == "wifi_ssid") {
+            if (!r.read_string(parsed.wifi_ssid)) return false;
+        } else if (key == "wifi_password") {
+            if (!r.read_string(parsed.wifi_password)) return false;
+            has_wifi_password = true;
+        } else if (key == "clear_wifi_password") {
+            if (!r.read_bool(clear_wifi_password)) return false;
+        } else if (key == "clear_ical_url") {
+            if (!r.read_bool(clear_ical_url)) return false;
+        } else if (key == "profiles") {
+            if (!r.consume('[')) return false;
+            has_profiles = true;
+            while (!r.eof() && r.peek() != ']') {
+                if (parsed_profiles.size() >= MAX_PROFILES) return false;
+                if (!r.consume('{')) return false;
+                PomodoroProfile p;
+                while (!r.eof() && r.peek() != '}') {
+                    std::string pk;
+                    if (!r.read_string(pk)) return false;
+                    if (!r.consume(':')) return false;
+                    if (pk == "name") {
+                        if (!r.read_string(p.name)) return false;
+                    } else if (pk == "focus_min") {
+                        if (!r.read_int(p.focus_min)) return false;
+                    } else if (pk == "short_break_min") {
+                        if (!r.read_int(p.short_break_min)) return false;
+                    } else if (pk == "long_break_min") {
+                        if (!r.read_int(p.long_break_min)) return false;
+                    } else if (pk == "cycles_before_long") {
+                        if (!r.read_int(p.cycles_before_long)) return false;
+                    } else {
+                        r.skip_value();
+                    }
+                    if (!consume_next_or_end(r, '}')) return false;
+                }
+                if (!r.consume('}')) return false;
+                if (p.name.size() > MAX_NAME_LEN) return false;
+                if (p.focus_min < 1) p.focus_min = 1;
+                if (p.focus_min > 180) p.focus_min = 180;
+                if (p.short_break_min < 1) p.short_break_min = 1;
+                if (p.short_break_min > 60) p.short_break_min = 60;
+                if (p.long_break_min < 1) p.long_break_min = 5;
+                if (p.long_break_min > 90) p.long_break_min = 90;
+                if (p.cycles_before_long < 1) p.cycles_before_long = 1;
+                if (p.cycles_before_long > 12) p.cycles_before_long = 12;
+                if (p.name.empty()) p.name = "Perfil";
+                parsed_profiles.push_back(p);
+                if (!consume_next_or_end(r, ']')) return false;
+            }
+            if (!r.consume(']')) return false;
+        } else {
+            r.skip_value();
+        }
+        if (!consume_next_or_end(r, '}')) return false;
+    }
+    if (!r.consume('}')) return false;
+    r.skip_ws();
+    if (!r.eof()) return false;
+
+    if (preserve_secrets) {
+        if (clear_wifi_password) {
+            parsed.wifi_password.clear();
+        } else if (!has_wifi_password || parsed.wifi_password.empty()) {
+            parsed.wifi_password = prev.wifi_password;
+        }
+
+        if (clear_ical_url) {
+            parsed.ical_url.clear();
+        } else if (!has_ical_url || parsed.ical_url.empty() || is_masked_ical_url(parsed.ical_url)) {
+            parsed.ical_url = prev.ical_url;
+        }
+    }
+
+    if (parsed.wifi_ssid.size() > MAX_WIFI_SSID_LEN) return false;
+    if (parsed.wifi_password.size() > MAX_WIFI_PASS_LEN) return false;
+    if (!is_valid_ical_url(parsed.ical_url)) return false;
+    if (parsed.ical_filter_keywords.size() > MAX_ICAL_FILTER_LEN ||
+        has_ctrl_chars(parsed.ical_filter_keywords)) {
+        return false;
+    }
+
+    if (has_profiles && !parsed_profiles.empty()) parsed.profiles = parsed_profiles;
+    if (parsed.profiles.empty()) parsed.profiles = default_config().profiles;
+    if (parsed.active_profile_idx < 0 || parsed.active_profile_idx >= static_cast<int>(parsed.profiles.size())) {
+        parsed.active_profile_idx = 0;
+    }
+    if (parsed.daily_goal_sessions < 1) parsed.daily_goal_sessions = 1;
+    if (parsed.daily_goal_sessions > 24) parsed.daily_goal_sessions = 24;
+    if (parsed.idle_refresh_min < 1) parsed.idle_refresh_min = 1;
+    if (parsed.idle_refresh_min > 60) parsed.idle_refresh_min = 60;
+    if (parsed.web_timeout_min < 1) parsed.web_timeout_min = 1;
+    if (parsed.web_timeout_min > 30) parsed.web_timeout_min = 30;
+    if (parsed.posture_reminder_min < 0) parsed.posture_reminder_min = 0;
+    if (parsed.posture_reminder_min > 60) parsed.posture_reminder_min = 60;
+    if (parsed.streak_grace_days < 0) parsed.streak_grace_days = 0;
+    if (parsed.streak_grace_days > 3) parsed.streak_grace_days = 3;
+    if (parsed.auto_hibernate_min < 0) parsed.auto_hibernate_min = 0;
+    if (parsed.auto_hibernate_min > 1440) parsed.auto_hibernate_min = 1440;
+    if (parsed.nightly_sync_hour < 0 || parsed.nightly_sync_hour > 23) parsed.nightly_sync_hour = 4;
+
+    cfg = parsed;
+    return true;
+}
+
+std::string serialize_config_common(const AppConfig& cfg, bool redacted) {
+    std::ostringstream os;
+    os << "{\n";
+    os << "  \"active_profile_idx\": " << cfg.active_profile_idx << ",\n";
+    os << "  \"daily_goal_sessions\": " << cfg.daily_goal_sessions << ",\n";
+    os << "  \"idle_refresh_min\": " << cfg.idle_refresh_min << ",\n";
+    os << "  \"web_timeout_min\": " << cfg.web_timeout_min << ",\n";
+    os << "  \"posture_reminder_min\": " << cfg.posture_reminder_min << ",\n";
+    os << "  \"streak_grace_days\": " << cfg.streak_grace_days << ",\n";
+    os << "  \"auto_hibernate_min\": " << cfg.auto_hibernate_min << ",\n";
+    os << "  \"quote_mode\": " << static_cast<int>(cfg.quote_mode) << ",\n";
+    os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
+    os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
+    os << "  \"ical_filter_keywords\": \"" << TinyJson::escape(cfg.ical_filter_keywords) << "\",\n";
+    if (redacted) {
+        os << "  \"ical_url\": \"" << TinyJson::escape(mask_ical_url(cfg.ical_url)) << "\",\n";
+        os << "  \"ical_url_set\": " << (cfg.ical_url.empty() ? "false" : "true") << ",\n";
+        os << "  \"wifi_ssid\": \"" << TinyJson::escape(cfg.wifi_ssid) << "\",\n";
+        os << "  \"wifi_password_set\": " << (cfg.wifi_password.empty() ? "false" : "true") << ",\n";
+    } else {
+        os << "  \"ical_url\": \"" << TinyJson::escape(cfg.ical_url) << "\",\n";
+        os << "  \"wifi_ssid\": \"" << TinyJson::escape(cfg.wifi_ssid) << "\",\n";
+        os << "  \"wifi_password\": \"" << TinyJson::escape(cfg.wifi_password) << "\",\n";
+    }
+    os << "  \"profiles\": [\n";
+    for (size_t i = 0; i < cfg.profiles.size(); ++i) {
+        const auto& p = cfg.profiles[i];
+        os << "    {\"name\":\"" << TinyJson::escape(p.name)
+           << "\",\"focus_min\":" << p.focus_min
+           << ",\"short_break_min\":" << p.short_break_min
+           << ",\"long_break_min\":" << p.long_break_min
+           << ",\"cycles_before_long\":" << p.cycles_before_long << "}";
+        if (i + 1 < cfg.profiles.size()) os << ",";
+        os << "\n";
+    }
+    os << "  ]\n}\n";
+    return os.str();
+}
+
+} // namespace
 
 AppConfig default_config() {
     AppConfig cfg;
@@ -25,10 +310,10 @@ AppConfig default_config() {
 
 std::vector<TaskItem> default_tasks() {
     return {
-        {1, "Resumir tema 4 y apuntes", false, 0},
-        {2, "Resolver 10 ejercicios clave", false, 0},
-        {3, "Repasar tarjetas de memoria", false, 0},
-        {4, "Planificar sesión de mañana", false, 0}
+        {1, "Resumir tema 4 y apuntes", false, 0, "", 0},
+        {2, "Resolver 10 ejercicios clave", false, 0, "", 0},
+        {3, "Repasar tarjetas de memoria", false, 0, "", 0},
+        {4, "Planificar sesión de mañana", false, 0, "", 0}
     };
 }
 
@@ -70,120 +355,19 @@ AppStats default_stats() {
 }
 
 std::string serialize_config(const AppConfig& cfg) {
-    std::ostringstream os;
-    os << "{\n";
-    os << "  \"active_profile_idx\": " << cfg.active_profile_idx << ",\n";
-    os << "  \"daily_goal_sessions\": " << cfg.daily_goal_sessions << ",\n";
-    os << "  \"idle_refresh_min\": " << cfg.idle_refresh_min << ",\n";
-    os << "  \"web_timeout_min\": " << cfg.web_timeout_min << ",\n";
-    os << "  \"posture_reminder_min\": " << cfg.posture_reminder_min << ",\n";
-    os << "  \"streak_grace_days\": " << cfg.streak_grace_days << ",\n";
-    os << "  \"auto_hibernate_min\": " << cfg.auto_hibernate_min << ",\n";
-    os << "  \"quote_mode\": " << static_cast<int>(cfg.quote_mode) << ",\n";
-    os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
-    os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
-    os << "  \"ical_url\": \"" << TinyJson::escape(cfg.ical_url) << "\",\n";
-    os << "  \"wifi_ssid\": \"" << TinyJson::escape(cfg.wifi_ssid) << "\",\n";
-    os << "  \"wifi_password\": \"" << TinyJson::escape(cfg.wifi_password) << "\",\n";
-    os << "  \"profiles\": [\n";
-    for (size_t i = 0; i < cfg.profiles.size(); ++i) {
-        const auto& p = cfg.profiles[i];
-        os << "    {\"name\":\"" << TinyJson::escape(p.name)
-           << "\",\"focus_min\":" << p.focus_min
-           << ",\"short_break_min\":" << p.short_break_min
-           << ",\"long_break_min\":" << p.long_break_min
-           << ",\"cycles_before_long\":" << p.cycles_before_long << "}";
-        if (i + 1 < cfg.profiles.size()) os << ",";
-        os << "\n";
-    }
-    os << "  ]\n}\n";
-    return os.str();
+    return serialize_config_common(cfg, false);
+}
+
+std::string serialize_config_redacted(const AppConfig& cfg) {
+    return serialize_config_common(cfg, true);
 }
 
 bool deserialize_config(const std::string& json, AppConfig& cfg) {
-    TinyJson::Reader r(json);
-    if (!r.consume('{')) return false;
-    AppConfig parsed = cfg;
-    bool has_profiles = false;
-    std::vector<PomodoroProfile> parsed_profiles;
+    return deserialize_config_impl(json, cfg, false);
+}
 
-    while (!r.eof() && r.peek() != '}') {
-        std::string key;
-        if (!r.read_string(key)) return false;
-        if (!r.consume(':')) return false;
-
-        if (key == "active_profile_idx") r.read_int(parsed.active_profile_idx);
-        else if (key == "daily_goal_sessions") r.read_int(parsed.daily_goal_sessions);
-        else if (key == "idle_refresh_min") r.read_int(parsed.idle_refresh_min);
-        else if (key == "web_timeout_min") r.read_int(parsed.web_timeout_min);
-        else if (key == "posture_reminder_min") r.read_int(parsed.posture_reminder_min);
-        else if (key == "streak_grace_days") r.read_int(parsed.streak_grace_days);
-        else if (key == "auto_hibernate_min") r.read_int(parsed.auto_hibernate_min);
-        else if (key == "quote_mode") {
-            int qm = 0;
-            if (r.read_int(qm) && qm >= 0 && qm <= 2) parsed.quote_mode = static_cast<QuoteMode>(qm);
-        }
-        else if (key == "nightly_sync_enabled") r.read_bool(parsed.nightly_sync_enabled);
-        else if (key == "nightly_sync_hour") r.read_int(parsed.nightly_sync_hour);
-        else if (key == "ical_url") r.read_string(parsed.ical_url);
-        else if (key == "wifi_ssid") r.read_string(parsed.wifi_ssid);
-        else if (key == "wifi_password") r.read_string(parsed.wifi_password);
-        else if (key == "profiles" && r.consume('[')) {
-            has_profiles = true;
-            while (!r.eof() && r.peek() != ']') {
-                if (!r.consume('{')) break;
-                PomodoroProfile p;
-                while (!r.eof() && r.peek() != '}') {
-                    std::string pk;
-                    if (!r.read_string(pk)) break;
-                    r.consume(':');
-                    if (pk == "name") r.read_string(p.name);
-                    else if (pk == "focus_min") r.read_int(p.focus_min);
-                    else if (pk == "short_break_min") r.read_int(p.short_break_min);
-                    else if (pk == "long_break_min") r.read_int(p.long_break_min);
-                    else if (pk == "cycles_before_long") r.read_int(p.cycles_before_long);
-                    else r.skip_value();
-                    r.consume(',');
-                }
-                r.consume('}');
-                if (p.focus_min < 1) p.focus_min = 1;
-                if (p.focus_min > 180) p.focus_min = 180;
-                if (p.short_break_min < 1) p.short_break_min = 1;
-                if (p.short_break_min > 60) p.short_break_min = 60;
-                if (p.long_break_min < 1) p.long_break_min = 5;
-                if (p.long_break_min > 90) p.long_break_min = 90;
-                if (p.cycles_before_long < 1) p.cycles_before_long = 1;
-                if (p.cycles_before_long > 12) p.cycles_before_long = 12;
-                if (p.name.empty()) p.name = "Perfil";
-                parsed_profiles.push_back(p);
-                r.consume(',');
-            }
-            r.consume(']');
-        } else {
-            r.skip_value();
-        }
-        r.consume(',');
-    }
-    r.consume('}');
-
-    if (has_profiles && !parsed_profiles.empty()) parsed.profiles = parsed_profiles;
-    if (parsed.profiles.empty()) parsed.profiles = default_config().profiles;
-    if (parsed.active_profile_idx < 0 || parsed.active_profile_idx >= static_cast<int>(parsed.profiles.size())) {
-        parsed.active_profile_idx = 0;
-    }
-    if (parsed.daily_goal_sessions < 1) parsed.daily_goal_sessions = 1;
-    if (parsed.idle_refresh_min < 1) parsed.idle_refresh_min = 1;
-    if (parsed.idle_refresh_min > 60) parsed.idle_refresh_min = 60;
-    if (parsed.web_timeout_min < 1) parsed.web_timeout_min = 5;
-    if (parsed.posture_reminder_min < 0) parsed.posture_reminder_min = 0;
-    if (parsed.posture_reminder_min > 60) parsed.posture_reminder_min = 60;
-    if (parsed.streak_grace_days < 0) parsed.streak_grace_days = 0;
-    if (parsed.streak_grace_days > 3) parsed.streak_grace_days = 3;
-    if (parsed.auto_hibernate_min < 0) parsed.auto_hibernate_min = 0;
-    if (parsed.auto_hibernate_min > 1440) parsed.auto_hibernate_min = 1440;
-    if (parsed.nightly_sync_hour < 0 || parsed.nightly_sync_hour > 23) parsed.nightly_sync_hour = 4;
-    cfg = parsed;
-    return true;
+bool deserialize_config_preserve_secrets(const std::string& json, AppConfig& cfg) {
+    return deserialize_config_impl(json, cfg, true);
 }
 
 std::string serialize_tasks(const std::vector<TaskItem>& tasks) {
@@ -193,8 +377,10 @@ std::string serialize_tasks(const std::vector<TaskItem>& tasks) {
         const auto& t = tasks[i];
         os << "  {\"id\":" << t.id
            << ",\"title\":\"" << TinyJson::escape(t.title)
+           << "\",\"subject\":\"" << TinyJson::escape(t.subject)
            << "\",\"done\":" << (t.done ? "true" : "false")
-           << ",\"completed_pomodoros\":" << t.completed_pomodoros << "}";
+           << ",\"completed_pomodoros\":" << t.completed_pomodoros
+           << ",\"target_pomodoros\":" << t.target_pomodoros << "}";
         if (i + 1 < tasks.size()) os << ",";
         os << "\n";
     }
@@ -208,27 +394,48 @@ bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
     std::vector<TaskItem> out;
     uint32_t next_id = 1;
     while (!r.eof() && r.peek() != ']') {
-        if (!r.consume('{')) break;
+        if (out.size() >= MAX_TASKS) return false;
+        if (!r.consume('{')) return false;
         TaskItem t;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) break;
-            r.consume(':');
-            if (k == "id") r.read_uint32(t.id);
-            else if (k == "title") r.read_string(t.title);
-            else if (k == "done") r.read_bool(t.done);
-            else if (k == "completed_pomodoros") r.read_int(t.completed_pomodoros);
-            else r.skip_value();
-            r.consume(',');
+            if (!r.read_string(k)) return false;
+            if (!r.consume(':')) return false;
+            if (k == "id") {
+                if (!r.read_uint32(t.id)) return false;
+            } else if (k == "title") {
+                if (!r.read_string(t.title)) return false;
+            } else if (k == "subject") {
+                if (!r.read_string(t.subject)) return false;
+            } else if (k == "done") {
+                if (!r.read_bool(t.done)) return false;
+            } else if (k == "completed_pomodoros") {
+                if (!r.read_int(t.completed_pomodoros)) return false;
+            } else if (k == "target_pomodoros") {
+                if (!r.read_int(t.target_pomodoros)) return false;
+            } else {
+                r.skip_value();
+            }
+            if (!consume_next_or_end(r, '}')) return false;
         }
-        r.consume('}');
+        if (!r.consume('}')) return false;
+        if (t.title.size() > MAX_TITLE_LEN) return false;
+        if (t.subject.size() > MAX_SUBJECT_BYTES || utf8_char_count(t.subject) > MAX_SUBJECT_CHARS ||
+            has_ctrl_chars(t.subject)) {
+            return false;
+        }
+        if (t.completed_pomodoros < 0) t.completed_pomodoros = 0;
+        if (t.target_pomodoros < 0) t.target_pomodoros = 0;
+        if (t.target_pomodoros > 20) t.target_pomodoros = 20;
         if (t.id == 0) t.id = next_id;
         if (t.id >= next_id) next_id = t.id + 1;
         if (!t.title.empty()) out.push_back(t);
-        r.consume(',');
+        if (!consume_next_or_end(r, ']')) return false;
     }
-    r.consume(']');
-    tasks = out;
+    if (!r.consume(']')) return false;
+    r.skip_ws();
+    if (!r.eof()) return false;
+    tasks = std::move(out);
     return true;
 }
 
@@ -253,26 +460,39 @@ bool deserialize_deadlines(const std::string& json, std::vector<DeadlineItem>& d
     std::vector<DeadlineItem> out;
     uint32_t next_id = 1;
     while (!r.eof() && r.peek() != ']') {
-        if (!r.consume('{')) break;
+        if (out.size() >= MAX_DEADLINES) return false;
+        if (!r.consume('{')) return false;
         DeadlineItem d;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) break;
-            r.consume(':');
-            if (k == "id") r.read_uint32(d.id);
-            else if (k == "title") r.read_string(d.title);
-            else if (k == "target_day_key") r.read_uint32(d.target_day_key);
-            else r.skip_value();
-            r.consume(',');
+            if (!r.read_string(k)) return false;
+            if (!r.consume(':')) return false;
+            if (k == "id") {
+                if (!r.read_uint32(d.id)) return false;
+            } else if (k == "title") {
+                if (!r.read_string(d.title)) return false;
+            } else if (k == "target_day_key") {
+                if (!r.read_uint32(d.target_day_key)) return false;
+            } else {
+                r.skip_value();
+            }
+            if (!consume_next_or_end(r, '}')) return false;
         }
-        r.consume('}');
+        if (!r.consume('}')) return false;
+        if (d.title.size() > MAX_TITLE_LEN) return false;
         if (d.id == 0) d.id = next_id;
         if (d.id >= next_id) next_id = d.id + 1;
-        if (!d.title.empty() && d.target_day_key >= 20200101) out.push_back(d);
-        r.consume(',');
+        if (!d.title.empty() && is_valid_day_key(d.target_day_key)) {
+            out.push_back(d);
+        } else if (!d.title.empty()) {
+            return false;
+        }
+        if (!consume_next_or_end(r, ']')) return false;
     }
-    r.consume(']');
-    deadlines = out;
+    if (!r.consume(']')) return false;
+    r.skip_ws();
+    if (!r.eof()) return false;
+    deadlines = std::move(out);
     return true;
 }
 
@@ -295,30 +515,37 @@ bool deserialize_quotes(const std::string& json, std::vector<QuoteItem>& quotes)
     if (!r.consume('[')) return false;
     std::vector<QuoteItem> out;
     while (!r.eof() && r.peek() != ']') {
-        if (!r.consume('{')) break;
+        if (out.size() >= MAX_QUOTES) return false;
+        if (!r.consume('{')) return false;
         QuoteItem q;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) break;
-            r.consume(':');
-            if (k == "text") r.read_string(q.text);
-            else if (k == "author") r.read_string(q.author);
-            else if (k == "tone") {
+            if (!r.read_string(k)) return false;
+            if (!r.consume(':')) return false;
+            if (k == "text") {
+                if (!r.read_string(q.text)) return false;
+            } else if (k == "author") {
+                if (!r.read_string(q.author)) return false;
+            } else if (k == "tone") {
                 std::string t;
-                if (r.read_string(t)) {
-                    q.tone = (t == "tough" || t == "presion" || t == "cana") ? QuoteTone::TOUGH : QuoteTone::MOTIVATE;
-                }
+                if (!r.read_string(t)) return false;
+                q.tone = (t == "tough" || t == "presion" || t == "cana") ? QuoteTone::TOUGH : QuoteTone::MOTIVATE;
+            } else {
+                r.skip_value();
             }
-            else r.skip_value();
-            r.consume(',');
+            if (!consume_next_or_end(r, '}')) return false;
         }
-        r.consume('}');
+        if (!r.consume('}')) return false;
+        if (q.text.size() > MAX_QUOTE_LEN || q.author.size() > MAX_NAME_LEN) return false;
         if (!q.text.empty()) out.push_back(q);
-        r.consume(',');
+        if (!consume_next_or_end(r, ']')) return false;
     }
-    r.consume(']');
-    if (!out.empty()) quotes = out;
-    return !out.empty();
+    if (!r.consume(']')) return false;
+    r.skip_ws();
+    if (!r.eof()) return false;
+    if (out.empty()) return false;
+    quotes = std::move(out);
+    return true;
 }
 
 std::string serialize_stats(const AppStats& stats) {
@@ -332,9 +559,8 @@ std::string serialize_stats(const AppStats& stats) {
     os << "  \"total_abandoned\": " << stats.total_abandoned << ",\n";
     os << "  \"bonsai_xp\": " << stats.bonsai_xp << ",\n";
     os << "  \"bonsai_vitality\": " << stats.bonsai_vitality << ",\n";
-    os << "  \"badges_mask\": " << stats.badges_mask << ",\n";
-    os << "  \"challenges_won\": " << stats.challenges_won << ",\n";
-    os << "  \"crates_opened\": " << stats.crates_opened << ",\n";
+    os << "  \"bonsai_completed_trees\": " << stats.bonsai_completed_trees << ",\n";
+    os << "  \"bonsai_species\": " << stats.bonsai_species << ",\n";
     os << "  \"history\": [\n";
     for (size_t i = 0; i < stats.history.size(); ++i) {
         const auto& h = stats.history[i];
@@ -354,54 +580,94 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
     TinyJson::Reader r(json);
     if (!r.consume('{')) return false;
     AppStats out = stats;
-    out.history.clear();
+    bool has_history = false;
+    std::vector<DailyRecord> parsed_history;
+
     while (!r.eof() && r.peek() != '}') {
         std::string k;
         if (!r.read_string(k)) return false;
-        r.consume(':');
-        if (k == "current_streak_days") r.read_int(out.current_streak_days);
-        else if (k == "best_streak_days") r.read_int(out.best_streak_days);
-        else if (k == "last_active_day_key") r.read_uint32(out.last_active_day_key);
-        else if (k == "total_sessions") r.read_int(out.total_sessions);
-        else if (k == "total_minutes") r.read_int(out.total_minutes);
-        else if (k == "total_abandoned") r.read_int(out.total_abandoned);
-        else if (k == "bonsai_xp") r.read_int(out.bonsai_xp);
-        else if (k == "bonsai_vitality") r.read_int(out.bonsai_vitality);
-        else if (k == "badges_mask") r.read_uint32(out.badges_mask);
-        else if (k == "challenges_won") r.read_int(out.challenges_won);
-        else if (k == "crates_opened") r.read_int(out.crates_opened);
-        else if (k == "history" && r.consume('[')) {
+        if (!r.consume(':')) return false;
+        if (k == "current_streak_days") {
+            if (!r.read_int(out.current_streak_days)) return false;
+        } else if (k == "best_streak_days") {
+            if (!r.read_int(out.best_streak_days)) return false;
+        } else if (k == "last_active_day_key") {
+            if (!r.read_uint32(out.last_active_day_key)) return false;
+        } else if (k == "total_sessions") {
+            if (!r.read_int(out.total_sessions)) return false;
+        } else if (k == "total_minutes") {
+            if (!r.read_int(out.total_minutes)) return false;
+        } else if (k == "total_abandoned") {
+            if (!r.read_int(out.total_abandoned)) return false;
+        } else if (k == "bonsai_xp") {
+            if (!r.read_int(out.bonsai_xp)) return false;
+        } else if (k == "bonsai_vitality") {
+            if (!r.read_int(out.bonsai_vitality)) return false;
+        } else if (k == "bonsai_completed_trees") {
+            if (!r.read_int(out.bonsai_completed_trees)) return false;
+        } else if (k == "bonsai_species") {
+            if (!r.read_int(out.bonsai_species)) return false;
+        } else if (k == "badges_mask" || k == "challenges_won" || k == "crates_opened") {
+            r.skip_value();
+        } else if (k == "history") {
+            if (!r.consume('[')) return false;
+            has_history = true;
             while (!r.eof() && r.peek() != ']') {
-                if (!r.consume('{')) break;
+                if (parsed_history.size() >= MAX_HISTORY) return false;
+                if (!r.consume('{')) return false;
                 DailyRecord rec;
                 while (!r.eof() && r.peek() != '}') {
                     std::string hk;
-                    if (!r.read_string(hk)) break;
-                    r.consume(':');
-                    if (hk == "day_key") r.read_uint32(rec.day_key);
-                    else if (hk == "weekday") r.read_int(rec.weekday);
-                    else if (hk == "sessions") r.read_int(rec.sessions);
-                    else if (hk == "focus_minutes") r.read_int(rec.focus_minutes);
-                    else if (hk == "abandoned") r.read_int(rec.abandoned);
-                    else r.skip_value();
-                    r.consume(',');
+                    if (!r.read_string(hk)) return false;
+                    if (!r.consume(':')) return false;
+                    if (hk == "day_key") {
+                        if (!r.read_uint32(rec.day_key)) return false;
+                    } else if (hk == "weekday") {
+                        if (!r.read_int(rec.weekday)) return false;
+                    } else if (hk == "sessions") {
+                        if (!r.read_int(rec.sessions)) return false;
+                    } else if (hk == "focus_minutes") {
+                        if (!r.read_int(rec.focus_minutes)) return false;
+                    } else if (hk == "abandoned") {
+                        if (!r.read_int(rec.abandoned)) return false;
+                    } else {
+                        r.skip_value();
+                    }
+                    if (!consume_next_or_end(r, '}')) return false;
                 }
-                r.consume('}');
-                if (rec.day_key > 0) out.history.push_back(rec);
-                r.consume(',');
+                if (!r.consume('}')) return false;
+                if (rec.weekday < 0) rec.weekday = 0;
+                if (rec.weekday > 6) rec.weekday = 6;
+                if (rec.sessions < 0) rec.sessions = 0;
+                if (rec.focus_minutes < 0) rec.focus_minutes = 0;
+                if (rec.abandoned < 0) rec.abandoned = 0;
+                if (is_valid_day_key(rec.day_key)) parsed_history.push_back(rec);
+                if (!consume_next_or_end(r, ']')) return false;
             }
-            r.consume(']');
+            if (!r.consume(']')) return false;
         } else {
             r.skip_value();
         }
-        r.consume(',');
+        if (!consume_next_or_end(r, '}')) return false;
     }
-    r.consume('}');
+    if (!r.consume('}')) return false;
+    r.skip_ws();
+    if (!r.eof()) return false;
+
+    if (out.current_streak_days < 0) out.current_streak_days = 0;
+    if (out.best_streak_days < 0) out.best_streak_days = 0;
+    if (out.total_sessions < 0) out.total_sessions = 0;
+    if (out.total_minutes < 0) out.total_minutes = 0;
+    if (out.total_abandoned < 0) out.total_abandoned = 0;
     if (out.bonsai_xp < 0) out.bonsai_xp = 0;
     if (out.bonsai_vitality < 0) out.bonsai_vitality = 0;
     if (out.bonsai_vitality > 3) out.bonsai_vitality = 3;
-    out.badges_mask &= 0x0FFFu;
-    stats = out;
+    if (out.bonsai_completed_trees < 0) out.bonsai_completed_trees = 0;
+    if (out.bonsai_species < 0) out.bonsai_species = 0;
+    if (out.bonsai_species > 2) out.bonsai_species = 2;
+    if (has_history) out.history = std::move(parsed_history);
+
+    stats = std::move(out);
     return true;
 }
 
@@ -415,20 +681,40 @@ void load_all(IPlatformHAL& hal, AppConfig& cfg, std::vector<TaskItem>& tasks,
     stats = default_stats();
 
     std::string raw;
-    if (hal.read_file("config.json", raw)) deserialize_config(raw, cfg);
-    else save_config(hal, cfg);
+    if (hal.read_file("config.json", raw)) {
+        AppConfig tmp = cfg;
+        if (deserialize_config(raw, tmp)) cfg = std::move(tmp);
+    } else {
+        save_config(hal, cfg);
+    }
 
-    if (hal.read_file("tasks.json", raw)) deserialize_tasks(raw, tasks);
-    else save_tasks(hal, tasks);
+    if (hal.read_file("tasks.json", raw)) {
+        std::vector<TaskItem> tmp;
+        if (deserialize_tasks(raw, tmp)) tasks = std::move(tmp);
+    } else {
+        save_tasks(hal, tasks);
+    }
 
-    if (hal.read_file("deadlines.json", raw)) deserialize_deadlines(raw, deadlines);
-    else save_deadlines(hal, deadlines);
+    if (hal.read_file("deadlines.json", raw)) {
+        std::vector<DeadlineItem> tmp;
+        if (deserialize_deadlines(raw, tmp)) deadlines = std::move(tmp);
+    } else {
+        save_deadlines(hal, deadlines);
+    }
 
-    if (hal.read_file("quotes.json", raw)) deserialize_quotes(raw, quotes);
-    else save_quotes(hal, quotes);
+    if (hal.read_file("quotes.json", raw)) {
+        std::vector<QuoteItem> tmp;
+        if (deserialize_quotes(raw, tmp)) quotes = std::move(tmp);
+    } else {
+        save_quotes(hal, quotes);
+    }
 
-    if (hal.read_file("stats.json", raw)) deserialize_stats(raw, stats);
-    else save_stats(hal, stats);
+    if (hal.read_file("stats.json", raw)) {
+        AppStats tmp = stats;
+        if (deserialize_stats(raw, tmp)) stats = std::move(tmp);
+    } else {
+        save_stats(hal, stats);
+    }
 }
 
 bool save_config(IPlatformHAL& hal, const AppConfig& cfg) {

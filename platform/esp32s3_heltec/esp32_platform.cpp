@@ -4,17 +4,27 @@
 #include "config_pins.h"
 #include "core/ics_parser.h"
 #include "web/web_api.h"
+#include "web/web_portal_html.h"
 
 #include <Arduino.h>
+#include <DNSServer.h>
 #include <ESPmDNS.h>
-#include <HTTPClient.h>
 #include <LittleFS.h>
 #include <WebServer.h>
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <ctime>
+#include <driver/gpio.h>
+#include <driver/rtc_io.h>
+#include <esp_crt_bundle.h>
+#include <esp_http_client.h>
 #include <esp_sleep.h>
+#include <esp_sntp.h>
+#include <esp_system.h>
 #include <heltec-eink-modules.h>
+#include <memory>
 
 // Select your exact Heltec Wireless Paper hardware revision in platformio.ini (-DHELTEC_WP_REV=12 / 111 / 11 / 10)
 #ifndef HELTEC_WP_REV
@@ -23,13 +33,62 @@
 
 namespace {
 
-struct RtcPersistedState {
+constexpr uint32_t RTC_MAGIC = 0xF0C52130u;
+constexpr uint32_t RTC_VERSION = 2u;
+
+constexpr size_t MAX_FILE_BYTES = 131072u;   // 128 KB cap for LittleFS reads/writes
+constexpr size_t MAX_POST_BYTES = 65536u;    // 64 KB cap for HTTP POST body
+constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics payload
+
+constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
+
+constexpr uint32_t LONG_MS = 750;
+constexpr uint32_t DOUBLE_MS = 320;
+constexpr uint32_t DEBOUNCE_MS = 35;
+constexpr uint32_t IDLE_AWAKE_GRACE_MS = 2200;
+
+constexpr const char* CSP_HEADER_VALUE =
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "connect-src 'self'; frame-ancestors 'none'";
+
+constexpr const char* COLLECTED_HEADERS[] = {
+    "X-FocusPaper",
+    "Origin",
+    "Host",
+    "Content-Type"
+};
+
+uint32_t crc32_compute(const uint8_t* data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= static_cast<uint32_t>(data[i]);
+        for (int b = 0; b < 8; ++b) {
+            if (crc & 1u) crc = (crc >> 1) ^ 0xEDB88320u;
+            else          crc >>= 1;
+        }
+    }
+    return ~crc;
+}
+
+struct RtcPayload {
     uint32_t magic;
+    uint32_t version;
+    uint32_t crc32;
     SessionState state;
 };
 
-RTC_DATA_ATTR RtcPersistedState g_rtc_state = {0, {}};
-constexpr uint32_t RTC_MAGIC = 0xF0C52130;
+RTC_DATA_ATTR RtcPayload g_rtc_state = {0, 0, 0, {}};
+
+uint32_t rtc_expected_crc(const RtcPayload& p) {
+    return crc32_compute(reinterpret_cast<const uint8_t*>(&p.state), sizeof(p.state));
+}
+
+bool rtc_payload_valid(const RtcPayload& p) {
+    return p.magic == RTC_MAGIC &&
+           p.version == RTC_VERSION &&
+           p.crc32 == rtc_expected_crc(p);
+}
 
 #if HELTEC_WP_REV == 12
 EInkDisplay_WirelessPaperV1_2 g_epd;
@@ -42,33 +101,205 @@ EInkDisplay_WirelessPaperV1 g_epd;
 #endif
 
 WebServer g_server(80);
+DNSServer g_dns;
 bool g_server_active = false;
+bool g_dns_active = false;
 AppController* g_web_app = nullptr;
 
-// Single physical PRG button (GPIO 0) gesture state
+// Single physical PRG button (GPIO 0) gesture state with 35 ms debounce
 struct PrgButton {
+    bool raw_down = false;
     bool down = false;
+    uint32_t last_edge_ms = 0;
     uint32_t down_ms = 0;
     bool long_fired = false;
     int clicks = 0;
     uint32_t release_ms = 0;
+    bool ever_pressed_since_wake = false;
 };
 
 PrgButton g_prg;
-constexpr uint32_t LONG_MS = 750;
-constexpr uint32_t DOUBLE_MS = 320;
-constexpr uint32_t IDLE_AWAKE_GRACE_MS = 2200;
+
+int lipo_voltage_to_pct(float v) {
+    // Piecewise-linear LiPo 1S discharge curve (rest/light load)
+    struct Point { float v; float pct; };
+    static const Point LUT[] = {
+        {4.20f, 100.0f},
+        {4.06f,  90.0f},
+        {3.98f,  80.0f},
+        {3.92f,  70.0f},
+        {3.87f,  60.0f},
+        {3.82f,  50.0f},
+        {3.79f,  40.0f},
+        {3.77f,  30.0f},
+        {3.74f,  20.0f},
+        {3.68f,  10.0f},
+        {3.50f,   5.0f},
+        {3.30f,   0.0f}
+    };
+    constexpr size_t N = sizeof(LUT) / sizeof(LUT[0]);
+    if (v >= LUT[0].v) return 100;
+    if (v <= LUT[N - 1].v) return 0;
+    for (size_t i = 0; i + 1 < N; ++i) {
+        if (v <= LUT[i].v && v >= LUT[i + 1].v) {
+            float t = (v - LUT[i + 1].v) / (LUT[i].v - LUT[i + 1].v);
+            float p = LUT[i + 1].pct + t * (LUT[i].pct - LUT[i + 1].pct);
+            return static_cast<int>(p + 0.5f);
+        }
+    }
+    return 0;
+}
+
+std::string generate_ap_password() {
+    // 8-char alphanumeric WPA2 passphrase (unambiguous alphabet), seeded from eFuse MAC + TRNG
+    static const char ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    constexpr size_t ALPH_LEN = sizeof(ALPHABET) - 1;
+    uint64_t mac = ESP.getEfuseMac();
+    uint32_t r1 = esp_random() ^ static_cast<uint32_t>(mac);
+    uint32_t r2 = esp_random() ^ static_cast<uint32_t>(mac >> 32);
+    std::string pass;
+    pass.reserve(8);
+    for (int i = 0; i < 4; ++i) {
+        pass.push_back(ALPHABET[r1 % ALPH_LEN]);
+        r1 /= ALPH_LEN;
+    }
+    for (int i = 0; i < 4; ++i) {
+        pass.push_back(ALPHABET[r2 % ALPH_LEN]);
+        r2 /= ALPH_LEN;
+    }
+    return pass;
+}
+
+std::string to_lower_ascii(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+std::string http_method_name(HTTPMethod m) {
+    switch (m) {
+        case HTTP_GET:     return "GET";
+        case HTTP_POST:    return "POST";
+        case HTTP_HEAD:    return "HEAD";
+        case HTTP_PUT:     return "PUT";
+        case HTTP_DELETE:  return "DELETE";
+        case HTTP_OPTIONS: return "OPTIONS";
+        case HTTP_PATCH:   return "PATCH";
+        default:           return "GET";
+    }
+}
+
+void send_security_headers() {
+    g_server.sendHeader("Cache-Control", "no-store");
+    g_server.sendHeader("X-Content-Type-Options", "nosniff");
+    g_server.sendHeader("X-Frame-Options", "DENY");
+    g_server.sendHeader("Content-Security-Policy", CSP_HEADER_VALUE);
+}
+
+bool origin_matches_host(const String& origin, const String& host) {
+    if (origin.isEmpty() || host.isEmpty()) return false;
+    std::string orig_l = to_lower_ascii(origin.c_str());
+    std::string host_l = to_lower_ascii(host.c_str());
+    return orig_l == ("http://" + host_l) || orig_l == ("https://" + host_l);
+}
+
+bool validate_post_csrf() {
+    if (g_server.hasHeader("X-FocusPaper") && g_server.header("X-FocusPaper") == "1") {
+        return true;
+    }
+    std::string ctype = to_lower_ascii(g_server.header("Content-Type").c_str());
+    bool is_json = (ctype.find("application/json") != std::string::npos);
+    if (is_json && origin_matches_host(g_server.header("Origin"), g_server.header("Host"))) {
+        return true;
+    }
+    return false;
+}
+
+void handle_root_portal() {
+    send_security_headers();
+    if (g_server.method() == HTTP_HEAD) {
+        g_server.send_P(200, "text/html; charset=utf-8", "");
+        return;
+    }
+    g_server.send_P(200, "text/html; charset=utf-8", WEB_PORTAL_HTML);
+}
+
+void handle_captive_redirect() {
+    send_security_headers();
+    g_server.sendHeader("Location", "http://192.168.4.1/");
+    g_server.send(302, "text/plain", "");
+}
 
 void route_web_request() {
+    send_security_headers();
     if (!g_web_app) {
         g_server.send(503, "text/plain", "Not ready");
         return;
     }
-    std::string method = (g_server.method() == HTTP_POST) ? "POST" : "GET";
+
+    std::string method = http_method_name(g_server.method());
     std::string path = g_server.uri().c_str();
-    std::string body = g_server.hasArg("plain") ? g_server.arg("plain").c_str() : "";
+
+    if (method == "POST" && !validate_post_csrf()) {
+        g_server.send(403, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"csrf rejected\"}");
+        return;
+    }
+
+    std::string body;
+    if (g_server.hasArg("plain")) {
+        const String& plain = g_server.arg("plain");
+        if (plain.length() > MAX_POST_BYTES) {
+            g_server.send(413, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"payload too large\"}");
+            return;
+        }
+        body.assign(plain.c_str(), plain.length());
+    }
+
     HttpResponse res = WebApi::handle_request(*g_web_app, method, path, body);
-    g_server.send(res.status_code, res.content_type.c_str(), res.body.c_str());
+    if (method == "HEAD") {
+        g_server.send(res.status_code, res.content_type.c_str(), "");
+    } else {
+        g_server.send(res.status_code, res.content_type.c_str(), res.body.c_str());
+    }
+}
+
+struct IcsStreamCtx {
+    std::string* out = nullptr;
+    size_t max_bytes = MAX_ICS_BYTES;
+    bool overflow = false;
+};
+
+esp_err_t ics_http_event_handler(esp_http_client_event_t* evt) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->user_data != nullptr && evt->data_len > 0) {
+        auto* ctx = static_cast<IcsStreamCtx*>(evt->user_data);
+        if (!ctx->out || ctx->overflow) return ESP_OK;
+        int status = esp_http_client_get_status_code(evt->client);
+        if (status != 200) return ESP_OK;
+        if (ctx->out->size() + static_cast<size_t>(evt->data_len) > ctx->max_bytes) {
+            ctx->overflow = true;
+            return ESP_FAIL;
+        }
+        ctx->out->append(static_cast<const char*>(evt->data), static_cast<size_t>(evt->data_len));
+    }
+    return ESP_OK;
+}
+
+void set_spi_pins_low_power() {
+    constexpr int SPI_PINS[] = {
+        Pins::EPD_MOSI,
+        Pins::EPD_SCK,
+        Pins::EPD_CS,
+        Pins::EPD_DC,
+        Pins::EPD_RST
+    };
+    for (int pin : SPI_PINS) {
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+    }
+    pinMode(Pins::EPD_BUSY, INPUT);
 }
 
 } // namespace
@@ -76,6 +307,11 @@ void route_web_request() {
 Esp32HeltecPlatform::Esp32HeltecPlatform() = default;
 
 void Esp32HeltecPlatform::begin() {
+    // 0. Release deep-sleep GPIO holds before touching Vext / ADC_CTRL
+    gpio_hold_dis(static_cast<gpio_num_t>(Pins::VEXT_PWR));
+    gpio_hold_dis(static_cast<gpio_num_t>(Pins::ADC_CTRL));
+    gpio_deep_sleep_hold_dis();
+
     // 1. Single user button PRG (GPIO 0, active LOW)
     pinMode(Pins::BTN_PRG, INPUT_PULLUP);
 
@@ -89,63 +325,77 @@ void Esp32HeltecPlatform::begin() {
 
     // 4. Measure battery BEFORE any Wi-Fi init (GPIO 20 is ADC2!)
     analogReadResolution(12);
+    analogSetPinAttenuation(Pins::BAT_ADC, ADC_11db);
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
 
-    // 5. Internal 8MB Flash (LittleFS)
-    LittleFS.begin(true);
+    // 5. Internal 8MB Flash (LittleFS): NEVER silently format on transient mount errors
+    fs_mounted_ = LittleFS.begin(false);
+    if (!fs_mounted_) {
+        Serial.println("[FS] LittleFS mount failed; skipping silent format to preserve user data.");
+    }
 
-    // 6. Capture button press that woke us from EXT0 deep sleep so the first tap is NEVER lost!
+    // 6. Track wakeup source & capture EXT0 button press so the first tap is never lost
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    timer_wakeup_ = (cause == ESP_SLEEP_WAKEUP_TIMER);
+
     uint32_t now = millis();
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+    g_prg = {};
+    if (cause == ESP_SLEEP_WAKEUP_EXT0) {
+        g_prg.ever_pressed_since_wake = true;
         if (digitalRead(Pins::BTN_PRG) == LOW) {
-            // Still held down: account for ~150ms ESP32 boot time so long-press feels snappy
+            g_prg.raw_down = true;
             g_prg.down = true;
+            g_prg.last_edge_ms = now;
             g_prg.down_ms = (now > 150) ? (now - 150) : 0;
             g_prg.long_fired = false;
         } else {
-            // User already released during boot: queue the short click immediately
+            g_prg.raw_down = false;
             g_prg.down = false;
             g_prg.clicks = 1;
             g_prg.release_ms = now;
         }
     }
 
+    epd_initialized_ = false;
     last_button_ms_ = now;
 }
 
 bool Esp32HeltecPlatform::was_deep_sleep_wakeup() const {
     return esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED &&
-           g_rtc_state.magic == RTC_MAGIC;
+           rtc_payload_valid(g_rtc_state);
 }
 
 void Esp32HeltecPlatform::save_rtc_state(const SessionState& st) {
     g_rtc_state.magic = RTC_MAGIC;
+    g_rtc_state.version = RTC_VERSION;
     g_rtc_state.state = st;
+    g_rtc_state.crc32 = rtc_expected_crc(g_rtc_state);
 }
 
 bool Esp32HeltecPlatform::load_rtc_state(SessionState& st) {
-    if (g_rtc_state.magic != RTC_MAGIC) return false;
+    if (!rtc_payload_valid(g_rtc_state)) return false;
     st = g_rtc_state.state;
     return true;
 }
 
 void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_refresh) {
-    // Enable Vext power rail (GPIO 45 LOW = ON)
-    pinMode(Pins::VEXT_PWR, OUTPUT);
-    digitalWrite(Pins::VEXT_PWR, LOW);
-    delay(20);
+    if (!epd_initialized_) {
+        // Enable Vext power rail (GPIO 45 LOW = ON) once per awake cycle
+        pinMode(Pins::VEXT_PWR, OUTPUT);
+        digitalWrite(Pins::VEXT_PWR, LOW);
+        delay(25);
+        g_epd.landscape();
+        epd_initialized_ = true;
+    }
 
-    g_epd.landscape();
+    // Keep fastmodeOn(false) for partial refreshes so controller RAM stays preserved;
+    // full_refresh uses fastmodeOff() to clear ghosting cleanly.
     if (full_refresh) g_epd.fastmodeOff();
-    else              g_epd.fastmodeOn(true);
+    else              g_epd.fastmodeOn(false);
 
-    // Canvas1Bit uses 1=white, 0=black, row-aligned 32 bytes/row -> matches drawBitmap 1:1
-    g_epd.clearMemory();
+    // Canvas1Bit uses 1=white, 0=black, row-aligned 32 bytes/row -> matches full framebuffer 1:1
     g_epd.drawBitmap(0, 0, framebuffer, DisplaySpec::WIDTH, DisplaySpec::HEIGHT, WHITE, BLACK);
     g_epd.update();
-
-    // Cut Vext power to e-Paper immediately after refresh (~20 uA deep sleep!)
-    digitalWrite(Pins::VEXT_PWR, HIGH);
 }
 
 void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
@@ -159,23 +409,29 @@ void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
     // Enable battery voltage divider via P-MOSFET (GPIO 19 LOW)
     pinMode(Pins::ADC_CTRL, OUTPUT);
     digitalWrite(Pins::ADC_CTRL, LOW);
-    delay(8);
+    delay(10);
 
+    // Discard first sample to settle S&H capacitor across high-impedance divider
+    (void)analogReadMilliVolts(Pins::BAT_ADC);
+    delay(2);
+
+    constexpr int SAMPLES = 8;
     uint32_t mv = 0;
-    for (int i = 0; i < 4; ++i) mv += analogReadMilliVolts(Pins::BAT_ADC);
+    for (int i = 0; i < SAMPLES; ++i) {
+        mv += analogReadMilliVolts(Pins::BAT_ADC);
+    }
 
-    // Cut voltage divider immediately to avoid sleep current drain
+    // Cut voltage divider cleanly (keep output HIGH instead of floating)
     digitalWrite(Pins::ADC_CTRL, HIGH);
-    pinMode(Pins::ADC_CTRL, INPUT);
 
-    // Heltec Wireless Paper resistor divider (390k / 100k -> ~4.9x)
-    volts = (static_cast<float>(mv) / 4.0f) * 4.9f / 1000.0f;
-    float p = (volts - 3.30f) / (4.18f - 3.30f) * 100.0f;
-    if (p < 0.0f) p = 0.0f;
-    if (p > 100.0f) p = 100.0f;
-    pct = static_cast<int>(p + 0.5f);
+    volts = (static_cast<float>(mv) / static_cast<float>(SAMPLES)) * Pins::ADC_DIVIDER_RATIO / 1000.0f;
+    pct = lipo_voltage_to_pct(volts);
     cached_bat_pct_ = pct;
     cached_bat_v_ = volts;
+}
+
+bool Esp32HeltecPlatform::is_battery_safe_for_wifi() const {
+    return !(cached_bat_v_ > 0.5f && cached_bat_v_ < LOW_BATTERY_NO_WIFI_V);
 }
 
 DateTime Esp32HeltecPlatform::get_datetime() {
@@ -194,8 +450,6 @@ DateTime Esp32HeltecPlatform::get_datetime() {
 }
 
 uint64_t Esp32HeltecPlatform::get_epoch_seconds() {
-    // ESP32-S3 internal RTC time(nullptr) keeps ticking accurately across deep sleep,
-    // even before the first NTP sync (unlike esp_timer_get_time() which resets on wake).
     time_t now = time(nullptr);
     return (now > 0) ? static_cast<uint64_t>(now) : 0ULL;
 }
@@ -209,20 +463,62 @@ SensorData Esp32HeltecPlatform::read_sensors() {
 }
 
 bool Esp32HeltecPlatform::read_file(const std::string& name, std::string& out_content) {
-    File f = LittleFS.open(("/" + name).c_str(), "r");
+    if (!fs_mounted_ || name.empty()) return false;
+    std::string path = "/" + name;
+    File f = LittleFS.open(path.c_str(), "r");
     if (!f) return false;
+
+    size_t sz = f.size();
+    if (sz > MAX_FILE_BYTES) {
+        f.close();
+        return false;
+    }
+
     out_content.clear();
-    while (f.available()) out_content.push_back(static_cast<char>(f.read()));
+    out_content.resize(sz);
+    size_t read_bytes = 0;
+    if (sz > 0) {
+        read_bytes = f.read(reinterpret_cast<uint8_t*>(&out_content[0]), sz);
+    }
     f.close();
+    if (read_bytes != sz) {
+        out_content.clear();
+        return false;
+    }
     return true;
 }
 
 bool Esp32HeltecPlatform::write_file(const std::string& name, const std::string& content) {
-    File f = LittleFS.open(("/" + name).c_str(), "w");
+    if (!fs_mounted_ || name.empty() || content.size() > MAX_FILE_BYTES) return false;
+    std::string target = "/" + name;
+    std::string tmp_path = target + ".tmp";
+
+    File f = LittleFS.open(tmp_path.c_str(), "w");
     if (!f) return false;
-    size_t written = f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+
+    size_t written = 0;
+    if (!content.empty()) {
+        written = f.write(reinterpret_cast<const uint8_t*>(content.data()), content.size());
+    }
+    f.flush();
+    bool ok = (written == content.size());
+    size_t flushed_size = f.size();
     f.close();
-    return written == content.size();
+
+    if (!ok || flushed_size != content.size()) {
+        LittleFS.remove(tmp_path.c_str());
+        return false;
+    }
+
+    if (!LittleFS.rename(tmp_path.c_str(), target.c_str())) {
+        // Fallback if target replacement requires explicit unlink on older LittleFS wrapper
+        LittleFS.remove(target.c_str());
+        if (!LittleFS.rename(tmp_path.c_str(), target.c_str())) {
+            LittleFS.remove(tmp_path.c_str());
+            return false;
+        }
+    }
+    return true;
 }
 
 void Esp32HeltecPlatform::sync_ntp_if_connected() {
@@ -234,7 +530,14 @@ void Esp32HeltecPlatform::sync_ntp_if_connected() {
 NetworkInfo Esp32HeltecPlatform::start_web_portal() {
     net_info_ = {};
 
-    // Try saved Wi-Fi STA first (also syncs NTP clock!); fall back to AP mode
+    // Gate Wi-Fi start on battery health to prevent brownout loops
+    read_battery_safe(cached_bat_pct_, cached_bat_v_);
+    if (!is_battery_safe_for_wifi()) {
+        Serial.printf("[PWR] Refusing Wi-Fi portal: low battery %.2fV\n", cached_bat_v_);
+        return net_info_;
+    }
+
+    // Try saved Wi-Fi STA first (also syncs NTP clock!); fall back to WPA2 AP mode
     bool sta_ok = false;
     if (g_web_app && !g_web_app->config().wifi_ssid.empty()) {
         WiFi.mode(WIFI_STA);
@@ -252,19 +555,37 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
         MDNS.begin("focuspaper");
         net_info_.ap_mode = false;
         net_info_.ssid = WiFi.SSID().c_str();
+        net_info_.ap_password.clear();
         net_info_.ip = WiFi.localIP().toString().c_str();
         net_info_.url = "http://focuspaper.local";
     } else {
         WiFi.mode(WIFI_AP);
         const char* ap_ssid = "FocusPaper-Setup";
-        WiFi.softAP(ap_ssid);
+        std::string ap_pass = generate_ap_password();
+        WiFi.softAP(ap_ssid, ap_pass.c_str());
         delay(150);
+        IPAddress ap_ip = WiFi.softAPIP();
+        g_dns.start(53, "*", ap_ip);
+        g_dns_active = true;
         MDNS.begin("focuspaper");
         net_info_.ap_mode = true;
         net_info_.ssid = ap_ssid;
-        net_info_.ip = WiFi.softAPIP().toString().c_str();
+        net_info_.ap_password = ap_pass;
+        net_info_.ip = ap_ip.toString().c_str();
         net_info_.url = "http://192.168.4.1";
     }
+
+    g_server.collectHeaders(COLLECTED_HEADERS, sizeof(COLLECTED_HEADERS) / sizeof(COLLECTED_HEADERS[0]));
+    g_server.on("/", handle_root_portal);
+    g_server.on("/index.html", handle_root_portal);
+
+    // Captive portal probes (iOS, Android, Windows)
+    g_server.on("/generate_204", handle_captive_redirect);
+    g_server.on("/gen_204", handle_captive_redirect);
+    g_server.on("/hotspot-detect.html", handle_captive_redirect);
+    g_server.on("/canonical.html", handle_captive_redirect);
+    g_server.on("/connecttest.txt", handle_captive_redirect);
+    g_server.on("/redirect", handle_captive_redirect);
 
     g_server.onNotFound(route_web_request);
     g_server.begin();
@@ -274,13 +595,17 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
 }
 
 void Esp32HeltecPlatform::stop_web_portal() {
+    if (g_dns_active) {
+        g_dns.stop();
+        g_dns_active = false;
+    }
     if (g_server_active) {
         g_server.stop();
         g_server_active = false;
     }
     MDNS.end();
     WiFi.softAPdisconnect(true);
-    WiFi.disconnect(true);
+    WiFi.disconnect(false);
     WiFi.mode(WIFI_OFF);
     net_info_ = {};
 }
@@ -296,6 +621,12 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     out_ics_payload.clear();
     if (wifi_ssid.empty()) return false;
 
+    read_battery_safe(cached_bat_pct_, cached_bat_v_);
+    if (!is_battery_safe_for_wifi()) {
+        Serial.printf("[PWR] Refusing Wi-Fi sync: low battery %.2fV\n", cached_bat_v_);
+        return false;
+    }
+
     bool was_portal = g_server_active;
     if (!was_portal) {
         WiFi.mode(WIFI_STA);
@@ -306,36 +637,65 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         }
     }
 
-    bool ok = (WiFi.status() == WL_CONNECTED);
-    if (ok) {
-        // 1. Sync internal RTC via NTP
+    bool wifi_ok = (WiFi.status() == WL_CONNECTED);
+    bool ntp_ok = false;
+    bool ics_ok = true;
+
+    if (wifi_ok) {
+        // 1. Sync internal RTC via NTP and wait explicitly for SNTP completion
+        sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
         sync_ntp_if_connected();
         uint32_t nt0 = millis();
-        while (time(nullptr) < 1700000000 && millis() - nt0 < 2500) {
+        while (millis() - nt0 < 4000) {
+            if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED &&
+                time(nullptr) >= 1700000000) {
+                ntp_ok = true;
+                break;
+            }
             delay(100);
         }
 
-        // 2. Fetch Apple iCloud public calendar (.ics) over HTTPS if configured
+        // 2. Fetch Apple iCloud calendar (.ics) over HTTPS with Mozilla root CA bundle
         if (!ical_url.empty()) {
+            ics_ok = false;
             std::string url = IcsParser::normalize_url(ical_url);
-            WiFiClientSecure client;
-            client.setInsecure(); // Avoid breakage when iCloud rotates root CA
-            HTTPClient http;
-            http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-            http.setTimeout(6000);
-            if (http.begin(client, url.c_str()) && http.GET() == 200) {
-                String payload = http.getString();
-                out_ics_payload.assign(payload.c_str(), payload.length());
+            if (IcsParser::starts_with_ci(url, "https://")) {
+                IcsStreamCtx ctx;
+                ctx.out = &out_ics_payload;
+                ctx.max_bytes = MAX_ICS_BYTES;
+                ctx.overflow = false;
+
+                auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
+                cfg->url = url.c_str();
+                cfg->event_handler = ics_http_event_handler;
+                cfg->user_data = &ctx;
+                cfg->crt_bundle_attach = esp_crt_bundle_attach;
+                cfg->timeout_ms = 6000;
+                cfg->max_redirection_count = 4;
+                cfg->disable_auto_redirect = false;
+                cfg->buffer_size = 2048;
+                cfg->buffer_size_tx = 1024;
+
+                esp_http_client_handle_t client = esp_http_client_init(cfg.get());
+                if (client) {
+                    esp_err_t err = esp_http_client_perform(client);
+                    int status = esp_http_client_get_status_code(client);
+                    esp_http_client_cleanup(client);
+                    if (err == ESP_OK && status == 200 && !ctx.overflow) {
+                        ics_ok = true;
+                    } else {
+                        out_ics_payload.clear();
+                    }
+                }
             }
-            http.end();
         }
     }
 
     if (!was_portal) {
-        WiFi.disconnect(true);
+        WiFi.disconnect(false);
         WiFi.mode(WIFI_OFF);
     }
-    return ok;
+    return wifi_ok && ntp_ok && ics_ok;
 }
 
 void Esp32HeltecPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {
@@ -345,17 +705,30 @@ void Esp32HeltecPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_se
 
 void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
     g_web_app = &app;
+    if (g_dns_active) {
+        g_dns.processNextRequest();
+    }
     if (g_server_active) {
         g_server.handleClient();
     }
 
     uint32_t now = millis();
-    bool pressed = (digitalRead(Pins::BTN_PRG) == LOW);
+    bool raw = (digitalRead(Pins::BTN_PRG) == LOW);
+    if (raw != g_prg.raw_down) {
+        g_prg.raw_down = raw;
+        g_prg.last_edge_ms = now;
+    }
+
+    bool pressed = g_prg.down;
+    if ((now - g_prg.last_edge_ms) >= DEBOUNCE_MS) {
+        pressed = g_prg.raw_down;
+    }
 
     if (pressed && !g_prg.down) {
         g_prg.down = true;
         g_prg.down_ms = now;
         g_prg.long_fired = false;
+        g_prg.ever_pressed_since_wake = true;
         last_button_ms_ = now;
     } else if (!pressed && g_prg.down) {
         g_prg.down = false;
@@ -387,21 +760,43 @@ bool Esp32HeltecPlatform::should_enter_deep_sleep(const AppController& app) cons
     if (power_hint_ == PowerHint::WIFI_PORTAL || g_server_active) return false;
     if (app.needs_render()) return false;
     if (g_prg.down || g_prg.clicks > 0) return false;
+    // Skip idle grace delay on pure RTC timer wakeups so ~1-min Pomodoro ticks sleep immediately
+    if (timer_wakeup_ && !g_prg.ever_pressed_since_wake) return true;
     return (millis() - last_button_ms_) >= IDLE_AWAKE_GRACE_MS;
 }
 
 void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
     save_rtc_state(st);
 
-    // Cut Vext power rail to panel + ADC divider
-    digitalWrite(Pins::VEXT_PWR, HIGH);
-    pinMode(Pins::ADC_CTRL, INPUT);
+    // Official heltec-eink-modules shutdown sequence (puts panel/board into ~18 uA sleep)
+    Platform::prepareToSleep();
+    epd_initialized_ = false;
 
-    // Wake on single PRG button (GPIO 0 LOW) + RTC timer
-    esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(Pins::BTN_PRG), 0);
+    // Prevent SPI back-powering through e-Paper ESD diodes while Vext is cut
+    set_spi_pins_low_power();
+
+    // Hold VEXT_PWR HIGH (panel OFF) and ADC_CTRL HIGH (P-MOSFET OFF) across deep sleep
+    pinMode(Pins::VEXT_PWR, OUTPUT);
+    digitalWrite(Pins::VEXT_PWR, HIGH);
+    pinMode(Pins::ADC_CTRL, OUTPUT);
+    digitalWrite(Pins::ADC_CTRL, HIGH);
+    gpio_hold_en(static_cast<gpio_num_t>(Pins::VEXT_PWR));
+    gpio_hold_en(static_cast<gpio_num_t>(Pins::ADC_CTRL));
+    gpio_deep_sleep_hold_en();
+
+    // Wake on single PRG button (GPIO 0 LOW) with explicit RTC pull-up
+    const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);
+    rtc_gpio_pullup_en(btn_gpio);
+    rtc_gpio_pulldown_dis(btn_gpio);
+    esp_sleep_enable_ext0_wakeup(btn_gpio, 0);
+
     if (next_wakeup_sec_ > 0) {
         esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(next_wakeup_sec_) * 1000000ULL);
+    } else {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }
+
+    Serial.flush();
     esp_deep_sleep_start();
 }
 

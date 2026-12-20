@@ -5,25 +5,11 @@
 #include <string>
 #include <vector>
 
-struct ChallengeQuestion {
-    std::string category;
-    std::string prompt;
-    std::string options[3];
-    int correct_idx = 0;
-};
-
-struct BadgeInfo {
-    const char* name;
-    const char* rarity; // "COMÚN", "RARO", "ÉPICO"
-    int tier;           // 0=Común, 1=Raro, 2=Épico
-};
-
 class AppController {
 public:
-    static constexpr int MENU_ITEM_COUNT = 9;
-    static constexpr int BADGE_COUNT = 12;
-
-    static const BadgeInfo& badge_info(int idx);
+    static constexpr int MENU_PRIMARY_COUNT = 6;
+    static constexpr int MENU_SECONDARY_COUNT = 5;
+    static constexpr int MENU_ITEM_COUNT = MENU_PRIMARY_COUNT;
 
     explicit AppController(IPlatformHAL& hal);
 
@@ -51,22 +37,18 @@ public:
     bool trigger_sync_now();
     void enter_hibernate();
 
-    // Break reward: Reto Mental Express + Mystery Crate + Bonsai
-    void start_break_challenge();
-    void submit_challenge_answer();
-    void open_reward_crate();
+    // Passive evolving Bonsai
     void open_bonsai_view(ScreenMode return_to);
-    ChallengeQuestion current_challenge_question() const;
     int bonsai_stage() const;
     const char* bonsai_stage_name() const;
     void bonsai_stage_bounds(int& out_cur_floor, int& out_next_xp) const;
-    int unlocked_badges_count() const;
 
     // Mutators for Web API
     bool update_config(const AppConfig& new_cfg);
     bool update_tasks(const std::vector<TaskItem>& new_tasks);
     bool update_deadlines(const std::vector<DeadlineItem>& new_deadlines);
     bool update_quotes(const std::vector<QuoteItem>& new_quotes);
+    bool update_stats(const AppStats& new_stats);
     void reset_stats();
 
     // Accessors
@@ -99,6 +81,7 @@ public:
 
     bool needs_render() const { return state_.dirty; }
     bool consume_render_request(bool& out_full_refresh);
+    bool consume_flash_alert();
 
 private:
     void activate_menu_item();
@@ -106,8 +89,10 @@ private:
     void maybe_run_nightly_sync();
     void complete_focus_block();
     void complete_break_block();
-    void record_completed_session(int minutes);
+    void record_completed_session(int minutes, bool count_as_new_session = true, int prev_logged_minutes = 0);
     void record_abandoned_session();
+    void flush_pending_config_edit();
+    static int calculate_focus_xp(int minutes);
     void clamp_indices();
     void mark_dirty(bool force_full = false);
     QuoteTone desired_quote_tone() const;
@@ -124,5 +109,5 @@ private:
     SensorData sensors_;
     DateTime datetime_;
     NetworkInfo net_info_;
-    uint64_t last_activity_epoch_ = 0;
+    bool config_edit_dirty_ = false;
 };

@@ -1,6 +1,8 @@
 #include "core/app_controller.h"
+#include "config_pins.h"
 #include "ui/canvas_1bit.h"
 #include "ui/ui_renderer.h"
+#include <array>
 
 #ifdef PLATFORM_SIMULATOR
 
@@ -35,7 +37,16 @@ int main(int argc, char* argv[]) {
         bool full = false;
         if (app.consume_render_request(full)) {
             UiRenderer::render(app, canvas);
-            platform.display_flush(canvas.data(), full);
+            if (app.consume_flash_alert()) {
+                std::array<uint8_t, DisplaySpec::BUFFER_BYTES> inv{};
+                const uint8_t* src = canvas.data();
+                for (size_t i = 0; i < DisplaySpec::BUFFER_BYTES; ++i) inv[i] = static_cast<uint8_t>(~src[i]);
+                platform.display_flush(inv.data(), true);
+                SDL_Delay(120);
+                platform.display_flush(src, true);
+            } else {
+                platform.display_flush(canvas.data(), full);
+            }
         }
         SDL_Delay(16);
     }
@@ -71,7 +82,16 @@ void loop() {
     bool full = false;
     if (g_app.consume_render_request(full)) {
         UiRenderer::render(g_app, g_canvas);
-        g_platform.display_flush(g_canvas.data(), full);
+        if (g_app.consume_flash_alert()) {
+            std::array<uint8_t, DisplaySpec::BUFFER_BYTES> inv{};
+            const uint8_t* src = g_canvas.data();
+            for (size_t i = 0; i < DisplaySpec::BUFFER_BYTES; ++i) inv[i] = static_cast<uint8_t>(~src[i]);
+            g_platform.display_flush(inv.data(), true);
+            delay(120);
+            g_platform.display_flush(src, true);
+        } else {
+            g_platform.display_flush(g_canvas.data(), full);
+        }
     }
 
     if (g_platform.should_enter_deep_sleep(g_app)) {

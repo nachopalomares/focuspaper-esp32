@@ -11,7 +11,6 @@ void AppController::init(bool restored_from_deep_sleep) {
     datetime_ = hal_.get_datetime();
     sensors_ = hal_.read_sensors();
     uint64_t now = hal_.get_epoch_seconds();
-    last_activity_epoch_ = now;
 
     if (!restored_from_deep_sleep || state_.last_tick_epoch == 0) {
         state_.screen = ScreenMode::IDLE;
@@ -19,16 +18,25 @@ void AppController::init(bool restored_from_deep_sleep) {
         state_.total_block_seconds = state_.remaining_seconds;
         state_.flow_elapsed_seconds = 0;
         state_.return_to_flowtime = false;
+        state_.is_warmup = false;
+        state_.warmup_extended = false;
+        state_.posture_alert_active = false;
+        state_.last_posture_minute = -1;
         state_.current_cycle = 1;
         state_.is_long_break = false;
         state_.menu_idx = 0;
+        state_.menu_secondary = false;
+        state_.zen_step = 0;
+        state_.block_end_flash = false;
         state_.last_tick_epoch = now;
+        state_.last_activity_epoch = now;
         state_.last_idle_refresh_epoch = now;
         state_.last_rendered_minute = datetime_.minute;
         state_.partial_refresh_count = 0;
         pick_quote_for_tone(false);
         mark_dirty(true);
     } else {
+        if (state_.last_activity_epoch == 0) state_.last_activity_epoch = now;
         advance_elapsed(now);
     }
     clamp_indices();
@@ -48,7 +56,9 @@ void AppController::clamp_indices() {
     else if (state_.selected_deadline_idx < 0 || state_.selected_deadline_idx >= static_cast<int>(deadlines_.size())) {
         state_.selected_deadline_idx = 0;
     }
-    if (state_.menu_idx < 0 || state_.menu_idx >= MENU_ITEM_COUNT) state_.menu_idx = 0;
+    int max_menu = state_.menu_secondary ? MENU_SECONDARY_COUNT : MENU_PRIMARY_COUNT;
+    if (state_.menu_idx < 0 || state_.menu_idx >= max_menu) state_.menu_idx = 0;
+    if (state_.zen_step < 0 || state_.zen_step > 2) state_.zen_step = 0;
 }
 
 void AppController::mark_dirty(bool force_full) {
@@ -68,37 +78,55 @@ bool AppController::consume_render_request(bool& out_full_refresh) {
     return true;
 }
 
+bool AppController::consume_flash_alert() {
+    if (!state_.block_end_flash) return false;
+    state_.block_end_flash = false;
+    return true;
+}
+
 void AppController::activate_menu_item() {
-    switch (state_.menu_idx) {
-        case 0: start_warmup(); break;
-        case 1:
-            state_.screen = ScreenMode::TASKS;
-            state_.selected_task_idx = 0;
-            mark_dirty(false);
-            break;
-        case 2: enter_hibernate(); break;
-        case 3: start_flowtime(0); break;
-        case 4:
-            state_.screen = ScreenMode::DEADLINES;
-            state_.selected_deadline_idx = 0;
-            mark_dirty(false);
-            break;
-        case 5:
-            open_bonsai_view(ScreenMode::MENU);
-            break;
-        case 6:
-            state_.screen = ScreenMode::POMODORO_EDIT;
-            state_.edit_field_idx = 0;
-            mark_dirty(false);
-            break;
-        case 7:
-            state_.screen = ScreenMode::STATS;
-            mark_dirty(false);
-            break;
-        case 8:
-        default:
-            toggle_web_portal();
-            break;
+    if (!state_.menu_secondary) {
+        switch (state_.menu_idx) {
+            case 0: start_focus(); break;
+            case 1: start_warmup(); break;
+            case 2: start_flowtime(0); break;
+            case 3:
+                state_.screen = ScreenMode::TASKS;
+                clamp_indices();
+                mark_dirty(false);
+                break;
+            case 4: enter_hibernate(); break;
+            case 5:
+            default:
+                state_.menu_secondary = true;
+                state_.menu_idx = 0;
+                mark_dirty(false);
+                break;
+        }
+    } else {
+        switch (state_.menu_idx) {
+            case 0:
+                state_.screen = ScreenMode::DEADLINES;
+                state_.selected_deadline_idx = 0;
+                mark_dirty(false);
+                break;
+            case 1:
+                open_bonsai_view(ScreenMode::MENU);
+                break;
+            case 2:
+                state_.screen = ScreenMode::STATS;
+                mark_dirty(false);
+                break;
+            case 3:
+                state_.screen = ScreenMode::POMODORO_EDIT;
+                state_.edit_field_idx = 0;
+                mark_dirty(false);
+                break;
+            case 4:
+            default:
+                toggle_web_portal();
+                break;
+        }
     }
 }
 
@@ -106,7 +134,7 @@ void AppController::on_button(ButtonEvent ev) {
     if (ev.gesture == ButtonGesture::NONE) return;
 
     uint64_t now = hal_.get_epoch_seconds();
-    last_activity_epoch_ = now;
+    state_.last_activity_epoch = now;
     datetime_ = hal_.get_datetime();
     sensors_ = hal_.read_sensors();
 
@@ -117,6 +145,8 @@ void AppController::on_button(ButtonEvent ev) {
     switch (state_.screen) {
         case ScreenMode::IDLE:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                state_.menu_secondary = false;
+                state_.menu_idx = 0;
                 state_.screen = ScreenMode::MENU;
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
@@ -129,12 +159,18 @@ void AppController::on_button(ButtonEvent ev) {
 
         case ScreenMode::MENU:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                state_.menu_idx = (state_.menu_idx + 1) % MENU_ITEM_COUNT;
+                int count = state_.menu_secondary ? MENU_SECONDARY_COUNT : MENU_PRIMARY_COUNT;
+                state_.menu_idx = (state_.menu_idx + 1) % count;
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 activate_menu_item();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.screen = ScreenMode::IDLE;
+                if (state_.menu_secondary) {
+                    state_.menu_secondary = false;
+                    state_.menu_idx = 5;
+                } else {
+                    state_.screen = ScreenMode::IDLE;
+                }
                 mark_dirty(false);
             }
             break;
@@ -146,9 +182,9 @@ void AppController::on_button(ButtonEvent ev) {
                     mark_dirty(false);
                 }
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                start_focus();
+                toggle_task_done(state_.selected_task_idx);
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.screen = ScreenMode::MENU;
+                state_.screen = ScreenMode::IDLE;
                 mark_dirty(false);
             }
             break;
@@ -162,10 +198,12 @@ void AppController::on_button(ButtonEvent ev) {
                     mark_dirty(false);
                 } else {
                     state_.edit_field_idx = 0;
+                    flush_pending_config_edit();
                     start_focus();
                 }
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 state_.edit_field_idx = 0;
+                flush_pending_config_edit();
                 state_.screen = ScreenMode::MENU;
                 mark_dirty(false);
             }
@@ -218,7 +256,7 @@ void AppController::on_button(ButtonEvent ev) {
 
         case ScreenMode::POMODORO_PAUSED:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                cycle_profile();
+                // Intentionally harmless in pause to prevent accidental profile/progress wipe
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 toggle_pause();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
@@ -227,10 +265,10 @@ void AppController::on_button(ButtonEvent ev) {
             break;
 
         case ScreenMode::CONFIRM_ABANDON:
-            if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+            if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 confirm_abandon();
-            } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                // 1x safely returns to studying!
+            } else if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                // 1x or 2x safely returns to studying! Only L confirms abandoning.
                 state_.screen = state_.abandon_return_screen;
                 state_.last_tick_epoch = hal_.get_epoch_seconds();
                 mark_dirty(false);
@@ -242,6 +280,7 @@ void AppController::on_button(ButtonEvent ev) {
                 continue_from_warmup();
             } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
                 start_flowtime(5);
+                state_.warmup_extended = true;
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 cancel_session();
             }
@@ -254,68 +293,56 @@ void AppController::on_button(ButtonEvent ev) {
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 finish_flowtime();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                cancel_session();
+                if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
+                    advance_elapsed(now);
+                }
+                if (state_.flow_elapsed_seconds >= 300) {
+                    request_abandon_or_cancel();
+                } else {
+                    cancel_session();
+                }
             }
             break;
 
         case ScreenMode::POMODORO_BREAK:
-            if (state_.break_reward_available) {
-                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                    skip_break();
-                } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                    start_break_challenge();
-                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                    cancel_session();
-                }
-            } else {
-                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                    open_bonsai_view(ScreenMode::POMODORO_BREAK);
-                } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                    skip_break();
-                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                    cancel_session();
-                }
+            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                state_.zen_step = 0;
+                state_.screen = ScreenMode::ZEN_BREAK;
+                mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                skip_break();
+            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                cancel_session();
             }
             break;
 
-        case ScreenMode::BREAK_CHALLENGE:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                state_.challenge_selected = (state_.challenge_selected + 1) % 3;
-                mark_dirty(false);
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                submit_challenge_answer();
+        case ScreenMode::ZEN_BREAK:
+            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
+                if (state_.zen_step < 2) {
+                    state_.zen_step++;
+                    mark_dirty(false);
+                } else {
+                    state_.zen_step = 0;
+                    state_.screen = ScreenMode::POMODORO_BREAK;
+                    mark_dirty(false);
+                }
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                state_.zen_step = 0;
                 state_.screen = ScreenMode::POMODORO_BREAK;
                 mark_dirty(false);
             }
             break;
 
-        case ScreenMode::REWARD_CRATE:
-            if (!state_.crate_opened) {
-                if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::SHORT_PRESS) {
-                    open_reward_crate();
-                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                    state_.screen = ScreenMode::POMODORO_BREAK;
-                    mark_dirty(false);
-                }
-            } else {
-                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                    open_bonsai_view(ScreenMode::POMODORO_BREAK);
-                } else if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                    if (state_.remaining_seconds <= 0) {
-                        complete_break_block();
-                    } else {
-                        state_.screen = ScreenMode::POMODORO_BREAK;
-                        mark_dirty(false);
-                    }
-                }
-            }
-            break;
-
         case ScreenMode::BONSAI_VIEW:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                state_.bonsai_show_collection = !state_.bonsai_show_collection;
-                mark_dirty(false);
+            if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                if (stats_.bonsai_xp >= 700) {
+                    stats_.bonsai_completed_trees++;
+                    stats_.bonsai_xp = 0;
+                    stats_.bonsai_vitality = 3;
+                    stats_.bonsai_species = (stats_.bonsai_species + 1) % 3;
+                    Storage::save_stats(hal_, stats_);
+                    mark_dirty(true);
+                }
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 if (state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK && state_.remaining_seconds <= 0) {
                     complete_break_block();
@@ -327,7 +354,13 @@ void AppController::on_button(ButtonEvent ev) {
             break;
 
         case ScreenMode::WEB_CONFIG:
-            if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                if (net_info_.ap_mode && !net_info_.ap_password.empty()) {
+                    state_.web_qr_wifi_mode = !state_.web_qr_wifi_mode;
+                    state_.dirty = true;
+                    state_.force_full_refresh = true;
+                }
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 toggle_web_portal();
             }
             break;
@@ -350,6 +383,7 @@ void AppController::on_button(ButtonEvent ev) {
 }
 
 void AppController::start_focus() {
+    flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
@@ -358,13 +392,15 @@ void AppController::start_focus() {
     state_.screen = ScreenMode::POMODORO_FOCUS;
     state_.return_to_flowtime = false;
     state_.is_warmup = false;
+    state_.warmup_extended = false;
     state_.total_block_seconds = p.focus_min * 60;
     state_.remaining_seconds = state_.total_block_seconds;
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = (state_.remaining_seconds + 59) / 60;
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
-    state_.break_reward_available = false;
+    state_.last_posture_minute = -1;
+    state_.zen_step = 0;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -378,6 +414,7 @@ void AppController::start_focus() {
 }
 
 void AppController::start_warmup() {
+    flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
@@ -385,23 +422,48 @@ void AppController::start_warmup() {
     state_.screen = ScreenMode::POMODORO_FOCUS;
     state_.return_to_flowtime = false;
     state_.is_warmup = true;
+    state_.warmup_extended = false;
     state_.total_block_seconds = 5 * 60;
     state_.remaining_seconds = 5 * 60;
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = 5;
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
-    state_.break_reward_available = false;
+    state_.last_posture_minute = -1;
+    state_.zen_step = 0;
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
 void AppController::continue_from_warmup() {
     const auto& p = config_.current_profile();
-    int rem_min = (p.focus_min > 5) ? (p.focus_min - 5) : p.focus_min;
-    state_.screen = ScreenMode::POMODORO_FOCUS;
     state_.is_warmup = false;
     state_.return_to_flowtime = false;
+    state_.posture_alert_active = false;
+    state_.last_posture_minute = -1;
+
+    if (p.focus_min <= 5) {
+        // Warmup already covered the full profile duration — transition straight to break
+        state_.warmup_extended = false;
+        state_.is_long_break = (state_.current_cycle >= p.cycles_before_long);
+        int break_min = state_.is_long_break ? p.long_break_min : p.short_break_min;
+        state_.screen = ScreenMode::POMODORO_BREAK;
+        pick_quote_for_tone(true);
+        state_.total_block_seconds = break_min * 60;
+        state_.remaining_seconds = state_.total_block_seconds;
+        state_.last_tick_epoch = hal_.get_epoch_seconds();
+        state_.last_rendered_minute = break_min;
+        state_.just_completed_block = true;
+        state_.zen_step = 0;
+        sensors_ = hal_.read_sensors();
+        mark_dirty(true);
+        hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+        return;
+    }
+
+    int rem_min = p.focus_min - 5;
+    state_.screen = ScreenMode::POMODORO_FOCUS;
+    state_.warmup_extended = true;
     state_.total_block_seconds = p.focus_min * 60;
     state_.remaining_seconds = rem_min * 60;
     state_.last_tick_epoch = hal_.get_epoch_seconds();
@@ -412,6 +474,7 @@ void AppController::continue_from_warmup() {
 }
 
 void AppController::start_flowtime(int initial_minutes) {
+    flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
@@ -419,12 +482,14 @@ void AppController::start_flowtime(int initial_minutes) {
     state_.screen = ScreenMode::FLOWTIME_FOCUS;
     state_.return_to_flowtime = true;
     state_.is_warmup = false;
+    state_.warmup_extended = false;
     state_.flow_elapsed_seconds = std::max(0, initial_minutes) * 60;
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = std::max(0, initial_minutes);
     state_.just_completed_block = false;
     state_.posture_alert_active = false;
-    state_.break_reward_available = false;
+    state_.last_posture_minute = -1;
+    state_.zen_step = 0;
     if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
         for (size_t i = 0; i < tasks_.size(); ++i) {
             if (!tasks_[i].done) {
@@ -450,12 +515,19 @@ void AppController::finish_flowtime() {
         advance_elapsed(hal_.get_epoch_seconds());
     }
     int elapsed_min = state_.flow_elapsed_seconds / 60;
-    if (elapsed_min < 1) {
+    if (elapsed_min < 1 || (!state_.warmup_extended && elapsed_min < 5)) {
         cancel_session();
         return;
     }
 
-    record_completed_session(elapsed_min);
+    if (state_.warmup_extended) {
+        int extra_min = std::max(0, elapsed_min - 5);
+        record_completed_session(extra_min, false, 5);
+        state_.warmup_extended = false;
+    } else {
+        record_completed_session(elapsed_min);
+    }
+
     if (!tasks_.empty() && state_.selected_task_idx < static_cast<int>(tasks_.size())) {
         tasks_[state_.selected_task_idx].completed_pomodoros++;
         Storage::save_tasks(hal_, tasks_);
@@ -471,7 +543,8 @@ void AppController::finish_flowtime() {
     state_.last_tick_epoch = hal_.get_epoch_seconds();
     state_.last_rendered_minute = break_min;
     state_.just_completed_block = true;
-    state_.break_reward_available = (elapsed_min >= 5);
+    state_.zen_step = 0;
+    state_.block_end_flash = true;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
@@ -483,6 +556,7 @@ void AppController::toggle_pause() {
         advance_elapsed(now);
         if (state_.screen == ScreenMode::POMODORO_FOCUS) {
             state_.screen = ScreenMode::POMODORO_PAUSED;
+            state_.posture_alert_active = false;
             mark_dirty(false);
         }
     } else if (state_.screen == ScreenMode::POMODORO_PAUSED) {
@@ -491,8 +565,11 @@ void AppController::toggle_pause() {
         mark_dirty(false);
     } else if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
         advance_elapsed(now);
-        state_.screen = ScreenMode::FLOWTIME_PAUSED;
-        mark_dirty(false);
+        if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
+            state_.screen = ScreenMode::FLOWTIME_PAUSED;
+            state_.posture_alert_active = false;
+            mark_dirty(false);
+        }
     } else if (state_.screen == ScreenMode::FLOWTIME_PAUSED) {
         state_.screen = ScreenMode::FLOWTIME_FOCUS;
         state_.last_tick_epoch = now;
@@ -513,6 +590,18 @@ void AppController::request_abandon_or_cancel() {
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
             return;
         }
+    } else if (state_.screen == ScreenMode::FLOWTIME_FOCUS || state_.screen == ScreenMode::FLOWTIME_PAUSED) {
+        if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
+            advance_elapsed(hal_.get_epoch_seconds());
+        }
+        if ((state_.screen == ScreenMode::FLOWTIME_FOCUS || state_.screen == ScreenMode::FLOWTIME_PAUSED) &&
+            state_.flow_elapsed_seconds >= 300) {
+            state_.abandon_return_screen = state_.screen;
+            state_.screen = ScreenMode::CONFIRM_ABANDON;
+            mark_dirty(false);
+            hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+            return;
+        }
     }
     cancel_session();
 }
@@ -523,13 +612,18 @@ void AppController::confirm_abandon() {
     state_.current_cycle = 1;
     state_.is_long_break = false;
     state_.is_warmup = false;
+    state_.warmup_extended = false;
     state_.return_to_flowtime = false;
     state_.flow_elapsed_seconds = 0;
+    state_.posture_alert_active = false;
+    state_.last_posture_minute = -1;
     state_.just_completed_block = false;
-    state_.break_reward_available = false;
+    state_.zen_step = 0;
     state_.remaining_seconds = config_.current_profile().focus_min * 60;
     state_.total_block_seconds = state_.remaining_seconds;
-    state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
+    uint64_t now = hal_.get_epoch_seconds();
+    state_.last_idle_refresh_epoch = now;
+    state_.last_activity_epoch = now;
     // Force a tough quote right after giving up!
     int n = static_cast<int>(quotes_.size());
     for (int i = 0; i < n; ++i) {
@@ -548,13 +642,18 @@ void AppController::cancel_session() {
     state_.current_cycle = 1;
     state_.is_long_break = false;
     state_.is_warmup = false;
+    state_.warmup_extended = false;
     state_.return_to_flowtime = false;
     state_.flow_elapsed_seconds = 0;
+    state_.posture_alert_active = false;
+    state_.last_posture_minute = -1;
     state_.just_completed_block = false;
-    state_.break_reward_available = false;
+    state_.zen_step = 0;
     state_.remaining_seconds = config_.current_profile().focus_min * 60;
     state_.total_block_seconds = state_.remaining_seconds;
-    state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
+    uint64_t now = hal_.get_epoch_seconds();
+    state_.last_idle_refresh_epoch = now;
+    state_.last_activity_epoch = now;
     state_.last_rendered_minute = datetime_.minute;
     sensors_ = hal_.read_sensors();
     next_quote();
@@ -568,16 +667,20 @@ void AppController::skip_break() {
 }
 
 void AppController::toggle_web_portal() {
+    flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
         state_.screen = ScreenMode::IDLE;
-        state_.last_idle_refresh_epoch = hal_.get_epoch_seconds();
+        uint64_t now = hal_.get_epoch_seconds();
+        state_.last_idle_refresh_epoch = now;
+        state_.last_activity_epoch = now;
         state_.last_rendered_minute = datetime_.minute;
         mark_dirty(true);
     } else {
         net_info_ = hal_.start_web_portal();
         state_.screen = ScreenMode::WEB_CONFIG;
+        state_.web_qr_wifi_mode = (net_info_.ap_mode && !net_info_.ap_password.empty());
         state_.web_started_epoch = hal_.get_epoch_seconds();
         mark_dirty(true);
     }
@@ -612,12 +715,21 @@ void AppController::next_quote() {
     mark_dirty(false);
 }
 
+void AppController::flush_pending_config_edit() {
+    if (!config_edit_dirty_) return;
+    Storage::save_config(hal_, config_);
+    config_edit_dirty_ = false;
+}
+
 void AppController::cycle_profile() {
     if (config_.profiles.empty()) return;
     config_.active_profile_idx = (config_.active_profile_idx + 1) % static_cast<int>(config_.profiles.size());
-    Storage::save_config(hal_, config_);
+    if (state_.screen == ScreenMode::POMODORO_EDIT) {
+        config_edit_dirty_ = true;
+    } else {
+        Storage::save_config(hal_, config_);
+    }
     if (state_.screen == ScreenMode::IDLE ||
-        state_.screen == ScreenMode::POMODORO_PAUSED ||
         state_.screen == ScreenMode::POMODORO_EDIT) {
         state_.total_block_seconds = config_.current_profile().focus_min * 60;
         state_.remaining_seconds = state_.total_block_seconds;
@@ -657,7 +769,7 @@ void AppController::step_edit_field() {
 
     state_.total_block_seconds = p.focus_min * 60;
     state_.remaining_seconds = state_.total_block_seconds;
-    Storage::save_config(hal_, config_);
+    config_edit_dirty_ = true;
     mark_dirty(false);
 }
 
@@ -679,11 +791,42 @@ bool AppController::trigger_sync_now() {
     bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
                                     config_.ical_url, ics_raw);
     datetime_ = hal_.get_datetime();
-    state_.last_nightly_sync_day_key = datetime_.day_key();
+    if (ok) {
+        state_.last_nightly_sync_day_key = datetime_.day_key();
+    }
 
     if (ok && !ics_raw.empty()) {
-        auto parsed = IcsParser::parse_upcoming(ics_raw, datetime_.day_key(), 16);
-        deadlines_ = parsed;
+        auto parsed = IcsParser::parse(ics_raw, datetime_.day_key(), config_.ical_filter_keywords);
+        if (parsed.size() > 16) parsed.resize(16);
+        std::vector<DeadlineItem> merged;
+        // Preserve manual (non-ICS) deadlines
+        for (const auto& d : deadlines_) {
+            if (!d.from_ics) merged.push_back(d);
+        }
+        uint32_t next_id = 1;
+        for (const auto& d : merged) {
+            if (d.id >= next_id) next_id = d.id + 1;
+        }
+        for (auto p : parsed) {
+            bool dup = false;
+            for (const auto& existing : merged) {
+                if (existing.target_day_key == p.target_day_key && existing.title == p.title) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                p.id = next_id++;
+                p.from_ics = true;
+                merged.push_back(std::move(p));
+            }
+        }
+        std::sort(merged.begin(), merged.end(), [](const DeadlineItem& a, const DeadlineItem& b) {
+            if (a.target_day_key != b.target_day_key) return a.target_day_key < b.target_day_key;
+            return a.title < b.title;
+        });
+        if (merged.size() > 24) merged.resize(24);
+        deadlines_ = std::move(merged);
         clamp_indices();
         Storage::save_deadlines(hal_, deadlines_);
     }
@@ -733,6 +876,16 @@ bool AppController::update_quotes(const std::vector<QuoteItem>& new_quotes) {
     return ok;
 }
 
+bool AppController::update_stats(const AppStats& new_stats) {
+    stats_ = new_stats;
+    if (stats_.bonsai_completed_trees < 0) stats_.bonsai_completed_trees = 0;
+    stats_.bonsai_species = std::clamp(stats_.bonsai_species, 0, 2);
+    stats_.bonsai_vitality = std::clamp(stats_.bonsai_vitality, 0, 3);
+    bool ok = Storage::save_stats(hal_, stats_);
+    mark_dirty(false);
+    return ok;
+}
+
 void AppController::reset_stats() {
     stats_ = Storage::default_stats();
     Storage::save_stats(hal_, stats_);
@@ -746,26 +899,48 @@ void AppController::tick() {
 
 void AppController::maybe_run_nightly_sync() {
     if (!config_.nightly_sync_enabled) return;
+    if (datetime_.year < 2020) return;
     uint32_t today = datetime_.day_key();
     if (state_.last_nightly_sync_day_key == today) return;
-    if (datetime_.hour == config_.nightly_sync_hour) {
+    if (datetime_.hour >= config_.nightly_sync_hour) {
         trigger_sync_now();
     }
 }
 
 void AppController::advance_elapsed(uint64_t now_epoch) {
+    if (state_.last_tick_epoch == 0) {
+        state_.last_tick_epoch = now_epoch;
+        if (state_.last_activity_epoch == 0) state_.last_activity_epoch = now_epoch;
+        if (state_.last_idle_refresh_epoch == 0) state_.last_idle_refresh_epoch = now_epoch;
+        return;
+    }
     if (now_epoch < state_.last_tick_epoch) {
         state_.last_tick_epoch = now_epoch;
+        if (state_.last_activity_epoch > now_epoch) state_.last_activity_epoch = now_epoch;
+        if (state_.last_idle_refresh_epoch > now_epoch) state_.last_idle_refresh_epoch = now_epoch;
+        if (state_.web_started_epoch > now_epoch) state_.web_started_epoch = now_epoch;
         return;
     }
 
     uint64_t dt = now_epoch - state_.last_tick_epoch;
     datetime_ = hal_.get_datetime();
 
+    constexpr uint64_t MAX_ACTIVE_DT_SEC = 3ULL * 3600ULL;
+    constexpr uint64_t MAX_CLAMP_DT_SEC = 86400ULL;
+
     if (state_.screen == ScreenMode::POMODORO_FOCUS || state_.screen == ScreenMode::POMODORO_BREAK) {
         if (dt > 0) {
             state_.last_tick_epoch = now_epoch;
-            state_.remaining_seconds -= static_cast<int>(dt);
+            // Guard against huge NTP / clock jumps completing a focus block as studied
+            if (state_.screen == ScreenMode::POMODORO_FOCUS && dt > MAX_ACTIVE_DT_SEC) {
+                state_.screen = ScreenMode::POMODORO_PAUSED;
+                state_.posture_alert_active = false;
+                mark_dirty(true);
+                hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+                return;
+            }
+            int safe_dt = static_cast<int>(std::min<uint64_t>(dt, MAX_CLAMP_DT_SEC));
+            state_.remaining_seconds -= safe_dt;
             if (state_.remaining_seconds <= 0) {
                 if (state_.screen == ScreenMode::POMODORO_FOCUS) complete_focus_block();
                 else complete_break_block();
@@ -778,7 +953,10 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
                     if (state_.screen == ScreenMode::POMODORO_FOCUS &&
                         config_.posture_reminder_min > 0 && !state_.is_warmup) {
                         int elapsed_min = (state_.total_block_seconds - state_.remaining_seconds) / 60;
-                        if (elapsed_min > 0 && (elapsed_min % config_.posture_reminder_min == 0)) {
+                        int interval = config_.posture_reminder_min;
+                        int slot = (elapsed_min / interval) * interval;
+                        if (elapsed_min > 0 && slot > 0 && slot != state_.last_posture_minute) {
+                            state_.last_posture_minute = slot;
                             trigger_posture = true;
                         }
                     }
@@ -798,13 +976,29 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
     } else if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
         if (dt > 0) {
             state_.last_tick_epoch = now_epoch;
-            state_.flow_elapsed_seconds += static_cast<int>(dt);
+            if (dt > MAX_ACTIVE_DT_SEC) {
+                state_.screen = ScreenMode::FLOWTIME_PAUSED;
+                state_.posture_alert_active = false;
+                mark_dirty(true);
+                hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+                return;
+            }
+            int safe_dt = static_cast<int>(std::min<uint64_t>(dt, MAX_ACTIVE_DT_SEC));
+            state_.flow_elapsed_seconds += safe_dt;
             int display_min = state_.flow_elapsed_seconds / 60;
             if (display_min != state_.last_rendered_minute) {
                 state_.last_rendered_minute = display_min;
                 sensors_ = hal_.read_sensors();
-                if (config_.posture_reminder_min > 0 &&
-                    display_min > 0 && (display_min % config_.posture_reminder_min == 0)) {
+                bool trigger_posture = false;
+                if (config_.posture_reminder_min > 0) {
+                    int interval = config_.posture_reminder_min;
+                    int slot = (display_min / interval) * interval;
+                    if (display_min > 0 && slot > 0 && slot != state_.last_posture_minute) {
+                        state_.last_posture_minute = slot;
+                        trigger_posture = true;
+                    }
+                }
+                if (trigger_posture) {
                     state_.posture_alert_active = true;
                     state_.posture_tip_idx = (state_.posture_tip_idx + 1) % 4;
                     mark_dirty(true);
@@ -820,7 +1014,7 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
         maybe_run_nightly_sync();
 
         if (config_.auto_hibernate_min > 0 &&
-            now_epoch >= last_activity_epoch_ + static_cast<uint64_t>(config_.auto_hibernate_min) * 60ULL) {
+            now_epoch >= state_.last_activity_epoch + static_cast<uint64_t>(config_.auto_hibernate_min) * 60ULL) {
             enter_hibernate();
             return;
         }
@@ -842,18 +1036,19 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
         if (now_epoch >= state_.web_started_epoch + timeout_sec) {
             toggle_web_portal();
         }
-    } else if (state_.screen == ScreenMode::BREAK_CHALLENGE ||
-               state_.screen == ScreenMode::REWARD_CRATE ||
+    } else if (state_.screen == ScreenMode::ZEN_BREAK ||
                (state_.screen == ScreenMode::BONSAI_VIEW &&
                 state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK)) {
         // Keep break timer ticking smoothly in the background without cutting off the reveal
         if (dt > 0) {
             state_.last_tick_epoch = now_epoch;
+            int safe_dt = static_cast<int>(std::min<uint64_t>(dt, MAX_CLAMP_DT_SEC));
             if (state_.remaining_seconds > 0) {
-                state_.remaining_seconds = std::max(0, state_.remaining_seconds - static_cast<int>(dt));
+                state_.remaining_seconds = std::max(0, state_.remaining_seconds - safe_dt);
             }
             if (state_.remaining_seconds <= 0 && state_.screen == ScreenMode::BONSAI_VIEW) {
                 complete_break_block();
+                hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
             }
         }
     } else if (state_.screen == ScreenMode::MENU ||
@@ -863,7 +1058,8 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
                state_.screen == ScreenMode::BONSAI_VIEW ||
                state_.screen == ScreenMode::STATS) {
         state_.last_tick_epoch = now_epoch;
-        if (now_epoch >= last_activity_epoch_ + 300ULL) {
+        if (now_epoch >= state_.last_activity_epoch + 300ULL) {
+            flush_pending_config_edit();
             state_.screen = ScreenMode::IDLE;
             state_.last_idle_refresh_epoch = now_epoch;
             state_.last_rendered_minute = datetime_.minute;
@@ -879,15 +1075,23 @@ void AppController::complete_focus_block() {
     if (state_.is_warmup) {
         record_completed_session(5);
         state_.is_warmup = false;
+        state_.warmup_extended = false;
         state_.screen = ScreenMode::WARMUP_DONE;
         state_.just_completed_block = true;
+        state_.block_end_flash = true;
         sensors_ = hal_.read_sensors();
         mark_dirty(true);
         return;
     }
 
     const auto& p = config_.current_profile();
-    record_completed_session(p.focus_min);
+    if (state_.warmup_extended) {
+        int extra_min = std::max(0, p.focus_min - 5);
+        record_completed_session(extra_min, false, 5);
+        state_.warmup_extended = false;
+    } else {
+        record_completed_session(p.focus_min);
+    }
 
     if (!tasks_.empty() && state_.selected_task_idx < static_cast<int>(tasks_.size())) {
         tasks_[state_.selected_task_idx].completed_pomodoros++;
@@ -903,13 +1107,17 @@ void AppController::complete_focus_block() {
     state_.remaining_seconds = state_.total_block_seconds;
     state_.last_rendered_minute = break_min;
     state_.just_completed_block = true;
-    state_.break_reward_available = true;
+    state_.zen_step = 0;
+    state_.block_end_flash = true;
+    state_.posture_alert_active = false;
+    state_.last_posture_minute = -1;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
 }
 
 void AppController::complete_break_block() {
-    state_.break_reward_available = false;
+    state_.zen_step = 0;
+    state_.block_end_flash = true;
     if (state_.return_to_flowtime) {
         start_flowtime();
         return;
@@ -918,6 +1126,10 @@ void AppController::complete_break_block() {
     if (state_.is_long_break) state_.current_cycle = 1;
     else                      state_.current_cycle++;
     state_.is_long_break = false;
+    state_.is_warmup = false;
+    state_.warmup_extended = false;
+    state_.posture_alert_active = false;
+    state_.last_posture_minute = -1;
     state_.just_completed_block = false;
     state_.screen = ScreenMode::POMODORO_FOCUS;
     state_.total_block_seconds = p.focus_min * 60;
@@ -975,32 +1187,54 @@ const DeadlineItem* AppController::nearest_deadline(int& out_days_left) const {
     return best;
 }
 
-void AppController::record_completed_session(int minutes) {
+int AppController::calculate_focus_xp(int minutes) {
+    if (minutes < 5)  return 0;
+    if (minutes < 10) return 10;
+    if (minutes < 40) return 25;
+    if (minutes < 60) return 35;
+    return 50;
+}
+
+void AppController::record_completed_session(int minutes, bool count_as_new_session, int prev_logged_minutes) {
     datetime_ = hal_.get_datetime();
     uint32_t today = datetime_.day_key();
 
-    if (stats_.last_active_day_key == 0) {
-        stats_.current_streak_days = 1;
-    } else if (stats_.last_active_day_key != today) {
-        int64_t diff = day_key_to_serial(today) - day_key_to_serial(stats_.last_active_day_key);
-        int64_t max_gap = 1 + std::max(0, config_.streak_grace_days);
-        if (diff >= 1 && diff <= max_gap) stats_.current_streak_days++;
-        else if (diff > max_gap) stats_.current_streak_days = 1;
-    }
-    stats_.last_active_day_key = today;
-    if (stats_.current_streak_days > stats_.best_streak_days) {
-        stats_.best_streak_days = stats_.current_streak_days;
-    }
+    if (count_as_new_session) {
+        if (stats_.last_active_day_key == 0) {
+            stats_.current_streak_days = 1;
+            stats_.last_active_day_key = today;
+        } else if (stats_.last_active_day_key != today) {
+            int64_t diff = day_key_to_serial(today) - day_key_to_serial(stats_.last_active_day_key);
+            int64_t max_gap = 1 + std::max(0, config_.streak_grace_days);
+            if (diff >= 1 && diff <= max_gap) {
+                stats_.current_streak_days++;
+                stats_.last_active_day_key = today;
+            } else if (diff > max_gap) {
+                stats_.current_streak_days = 1;
+                stats_.last_active_day_key = today;
+            }
+            // If diff < 0 (clock moved backward), never overwrite last_active_day_key backward!
+        }
+        if (stats_.current_streak_days > stats_.best_streak_days) {
+            stats_.best_streak_days = stats_.current_streak_days;
+        }
 
-    stats_.total_sessions++;
-    stats_.total_minutes += minutes;
-    stats_.bonsai_xp += (minutes >= 10) ? 25 : 10;
-    if (stats_.bonsai_vitality < 3) stats_.bonsai_vitality++;
+        stats_.total_sessions++;
+        stats_.total_minutes += minutes;
+        stats_.bonsai_xp += calculate_focus_xp(minutes);
+        if (stats_.bonsai_vitality < 3) stats_.bonsai_vitality++;
+    } else {
+        // Extension of an already-logged warmup session: add only remaining minutes & XP delta
+        stats_.total_minutes += minutes;
+        int xp_delta = std::max(0, calculate_focus_xp(prev_logged_minutes + minutes) -
+                                   calculate_focus_xp(prev_logged_minutes));
+        stats_.bonsai_xp += xp_delta;
+    }
 
     bool found = false;
     for (auto& rec : stats_.history) {
         if (rec.day_key == today) {
-            rec.sessions++;
+            if (count_as_new_session) rec.sessions++;
             rec.focus_minutes += minutes;
             rec.weekday = datetime_.weekday;
             found = true;
@@ -1008,8 +1242,10 @@ void AppController::record_completed_session(int minutes) {
         }
     }
     if (!found) {
-        stats_.history.push_back({today, datetime_.weekday, 1, minutes, 0});
-        if (stats_.history.size() > 14) stats_.history.erase(stats_.history.begin());
+        stats_.history.push_back({today, datetime_.weekday, count_as_new_session ? 1 : 0, minutes, 0});
+        std::sort(stats_.history.begin(), stats_.history.end(),
+                  [](const DailyRecord& a, const DailyRecord& b) { return a.day_key < b.day_key; });
+        while (stats_.history.size() > 14) stats_.history.erase(stats_.history.begin());
     }
     Storage::save_stats(hal_, stats_);
 }
@@ -1076,7 +1312,8 @@ const QuoteItem& AppController::active_quote() const {
 uint32_t AppController::recommended_sleep_seconds() const {
     switch (state_.screen) {
         case ScreenMode::POMODORO_FOCUS:
-        case ScreenMode::POMODORO_BREAK: {
+        case ScreenMode::POMODORO_BREAK:
+        case ScreenMode::ZEN_BREAK: {
             int rem = state_.remaining_seconds;
             if (rem <= 0) return 1;
             int mod = rem % 60;
@@ -1096,15 +1333,20 @@ uint32_t AppController::recommended_sleep_seconds() const {
         case ScreenMode::TASKS:
         case ScreenMode::POMODORO_EDIT:
         case ScreenMode::DEADLINES:
-        case ScreenMode::BONSAI_VIEW:
         case ScreenMode::STATS:
+            return 300;
+        case ScreenMode::BONSAI_VIEW:
+            if (state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK) {
+                int rem = state_.remaining_seconds;
+                if (rem <= 0) return 1;
+                int mod = rem % 60;
+                return static_cast<uint32_t>(mod == 0 ? 60 : mod);
+            }
             return 300;
         case ScreenMode::POMODORO_PAUSED:
         case ScreenMode::FLOWTIME_PAUSED:
         case ScreenMode::CONFIRM_ABANDON:
         case ScreenMode::WARMUP_DONE:
-        case ScreenMode::BREAK_CHALLENGE:
-        case ScreenMode::REWARD_CRATE:
             return 0;
     }
     return 60;
@@ -1116,27 +1358,8 @@ PowerHint AppController::recommended_power_hint() const {
 }
 
 // ============================================================================
-// Break Reward: Reto Mental Express (3 rounds) + Mystery Crate + Evolving Bonsai
+// Passive Evolving Bonsai (xp, vitality hearts, seasonal species)
 // ============================================================================
-
-const BadgeInfo& AppController::badge_info(int idx) {
-    static const BadgeInfo BADGES[BADGE_COUNT] = {
-        {"Café",     "COMÚN", 0},
-        {"Libro",    "COMÚN", 0},
-        {"Lápiz",    "COMÚN", 0},
-        {"Hoja",     "COMÚN", 0},
-        {"Reloj",    "COMÚN", 0},
-        {"Estrella", "COMÚN", 0},
-        {"Rayo",     "RARO",  1},
-        {"Búho",     "RARO",  1},
-        {"Fuego",    "RARO",  1},
-        {"Cohete",   "RARO",  1},
-        {"Gema",     "ÉPICO", 2},
-        {"Corona",   "ÉPICO", 2}
-    };
-    if (idx < 0 || idx >= BADGE_COUNT) idx = 0;
-    return BADGES[idx];
-}
 
 int AppController::bonsai_stage() const {
     if (stats_.bonsai_xp >= 700) return 4;
@@ -1161,230 +1384,20 @@ void AppController::bonsai_stage_bounds(int& out_cur_floor, int& out_next_xp) co
     out_next_xp = NEXTS[s];
 }
 
-int AppController::unlocked_badges_count() const {
-    uint32_t m = stats_.badges_mask & 0x0FFFu;
-    int cnt = 0;
-    while (m) { cnt += static_cast<int>(m & 1u); m >>= 1; }
-    return cnt;
-}
-
-static uint32_t next_prng(uint32_t& s) {
-    s = s * 1664525u + 1013904223u;
-    return s;
-}
-
-ChallengeQuestion AppController::current_challenge_question() const {
-    uint32_t rng = state_.challenge_seed ^ (static_cast<uint32_t>(state_.challenge_round + 1) * 2654435761u);
-    if (rng == 0) rng = 0x9E3779B9u;
-    next_prng(rng);
-
-    ChallengeQuestion q;
-    int ans = 0;
-    int d1 = 0;
-    int d2 = 0;
-    char buf[48];
-
-    int round = state_.challenge_round % 3;
-    if (round == 0) {
-        q.category = "CÁLCULO EXPRESS";
-        int op = static_cast<int>((next_prng(rng) >> 16) % 3);
-        if (op == 0) {
-            int a = 12 + static_cast<int>((next_prng(rng) >> 16) % 37);
-            int b = 13 + static_cast<int>((next_prng(rng) >> 16) % 34);
-            ans = a + b;
-            d1 = ans + ((next_prng(rng) & 1) ? 2 : -2);
-            d2 = ans + ((next_prng(rng) & 1) ? 10 : -10);
-            std::snprintf(buf, sizeof(buf), "%d + %d = ?", a, b);
-        } else if (op == 1) {
-            int a = 45 + static_cast<int>((next_prng(rng) >> 16) % 48);
-            int b = 12 + static_cast<int>((next_prng(rng) >> 16) % 29);
-            ans = a - b;
-            d1 = ans + 2;
-            d2 = ans - 8;
-            std::snprintf(buf, sizeof(buf), "%d - %d = ?", a, b);
-        } else {
-            int a = 6 + static_cast<int>((next_prng(rng) >> 16) % 7);
-            int b = 4 + static_cast<int>((next_prng(rng) >> 16) % 6);
-            ans = a * b;
-            d1 = ans + a;
-            d2 = ans - 2;
-            std::snprintf(buf, sizeof(buf), "%d x %d = ?", a, b);
-        }
-        q.prompt = buf;
-    } else if (round == 1) {
-        q.category = "SECUENCIA LÓGICA";
-        int kind = static_cast<int>((next_prng(rng) >> 16) % 3);
-        if (kind == 0) {
-            int start = 3 + static_cast<int>((next_prng(rng) >> 16) % 9);
-            int step = 3 + static_cast<int>((next_prng(rng) >> 16) % 7);
-            ans = start + 4 * step;
-            d1 = ans + step;
-            d2 = ans - 2;
-            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?",
-                          start, start + step, start + 2 * step, start + 3 * step);
-        } else if (kind == 1) {
-            int start = 2 + static_cast<int>((next_prng(rng) >> 16) % 3);
-            ans = start * 16;
-            d1 = ans - start * 4;
-            d2 = ans + start * 4;
-            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?",
-                          start, start * 2, start * 4, start * 8);
-        } else {
-            int start = 2 + static_cast<int>((next_prng(rng) >> 16) % 6);
-            int t1 = start;
-            int t2 = t1 + 2;
-            int t3 = t2 + 4;
-            int t4 = t3 + 6;
-            ans = t4 + 8;
-            d1 = t4 + 6;
-            d2 = t4 + 10;
-            std::snprintf(buf, sizeof(buf), "%d, %d, %d, %d, ?", t1, t2, t3, t4);
-        }
-        q.prompt = buf;
-    } else {
-        q.category = "RETO FINAL";
-        int kind = static_cast<int>((next_prng(rng) >> 16) % 3);
-        if (kind == 0) {
-            int mult = 2 + static_cast<int>((next_prng(rng) >> 16) % 8);
-            int base = mult * 20;
-            ans = base / 4;
-            d1 = ans + 5;
-            d2 = ans - 5;
-            std::snprintf(buf, sizeof(buf), "25%% de %d = ?", base);
-        } else if (kind == 1) {
-            int a = 5 + static_cast<int>((next_prng(rng) >> 16) % 5);
-            int b = 4 + static_cast<int>((next_prng(rng) >> 16) % 5);
-            int c = 3 + static_cast<int>((next_prng(rng) >> 16) % 8);
-            ans = a * b + c;
-            d1 = a * b - c;
-            d2 = ans + 4;
-            std::snprintf(buf, sizeof(buf), "%d x %d + %d = ?", a, b, c);
-        } else {
-            int a = 6 + static_cast<int>((next_prng(rng) >> 16) % 6);
-            int b = 5 + static_cast<int>((next_prng(rng) >> 16) % 5);
-            int c = 4 + static_cast<int>((next_prng(rng) >> 16) % 9);
-            ans = a * b - c;
-            d1 = ans + 3;
-            d2 = ans - 4;
-            std::snprintf(buf, sizeof(buf), "%d x %d - %d = ?", a, b, c);
-        }
-        q.prompt = buf;
-    }
-
-    if (d1 == ans || d1 <= 0) d1 = ans + 3;
-    if (d2 == ans || d2 == d1 || d2 <= 0) d2 = ans + 7;
-
-    int vals[3] = {ans, d1, d2};
-    int correct_pos = static_cast<int>((next_prng(rng) >> 16) % 3);
-    std::swap(vals[0], vals[correct_pos]);
-    q.correct_idx = correct_pos;
-    for (int i = 0; i < 3; ++i) {
-        q.options[i] = std::to_string(vals[i]);
-    }
-    return q;
-}
-
-void AppController::start_break_challenge() {
-    if (!state_.break_reward_available) return;
-    uint32_t seed = static_cast<uint32_t>(hal_.get_epoch_seconds()) ^
-                    static_cast<uint32_t>(stats_.total_sessions * 2654435761u) ^
-                    static_cast<uint32_t>(stats_.crates_opened * 40503u + 17u);
-    state_.challenge_seed = (seed == 0) ? 1337u : seed;
-    state_.challenge_round = 0;
-    state_.challenge_selected = 0;
-    state_.challenge_score = 0;
-    state_.challenge_last_xp = 0;
-    state_.crate_opened = false;
-    state_.screen = ScreenMode::BREAK_CHALLENGE;
-    mark_dirty(false);
-}
-
-void AppController::submit_challenge_answer() {
-    ChallengeQuestion q = current_challenge_question();
-    if (state_.challenge_selected == q.correct_idx) {
-        state_.challenge_score++;
-    }
-    state_.challenge_round++;
-    state_.challenge_selected = 0;
-
-    if (state_.challenge_round >= 3) {
-        int xp = state_.challenge_score * 5;
-        state_.challenge_last_xp = xp;
-        stats_.bonsai_xp += xp;
-        if (state_.challenge_score >= 2) {
-            stats_.challenges_won++;
-        }
-        Storage::save_stats(hal_, stats_);
-        state_.break_reward_available = false;
-        state_.crate_opened = false;
-        state_.screen = ScreenMode::REWARD_CRATE;
-        mark_dirty(true);
-    } else {
-        mark_dirty(false);
-    }
-}
-
-void AppController::open_reward_crate() {
-    if (state_.crate_opened) return;
-    uint32_t rng = state_.challenge_seed ^
-                   static_cast<uint32_t>(hal_.get_epoch_seconds()) ^
-                   static_cast<uint32_t>((stats_.crates_opened + 1) * 2246822519u);
-    int roll = static_cast<int>((next_prng(rng) >> 16) % 100);
-    int target_tier = 0;
-    if (state_.challenge_score >= 3) {
-        if (roll >= 78) target_tier = 2;
-        else if (roll >= 40) target_tier = 1;
-    } else {
-        if (roll >= 88) target_tier = 2;
-        else if (roll >= 60) target_tier = 1;
-    }
-
-    std::vector<int> pool;
-    for (int i = 0; i < BADGE_COUNT; ++i) {
-        bool owned = (stats_.badges_mask & (1u << i)) != 0;
-        if (!owned && badge_info(i).tier == target_tier) pool.push_back(i);
-    }
-    if (pool.empty()) {
-        for (int i = 0; i < BADGE_COUNT; ++i) {
-            if ((stats_.badges_mask & (1u << i)) == 0) pool.push_back(i);
-        }
-    }
-    if (pool.empty()) {
-        for (int i = 0; i < BADGE_COUNT; ++i) {
-            if (badge_info(i).tier == target_tier) pool.push_back(i);
-        }
-    }
-
-    int chosen = pool[static_cast<size_t>((next_prng(rng) >> 16) % pool.size())];
-    bool is_new = (stats_.badges_mask & (1u << chosen)) == 0;
-    stats_.badges_mask |= (1u << chosen);
-    if (!is_new) {
-        stats_.bonsai_xp += 10;
-    }
-    stats_.crates_opened++;
-    Storage::save_stats(hal_, stats_);
-
-    state_.crate_badge_idx = chosen;
-    state_.crate_badge_is_new = is_new;
-    state_.crate_opened = true;
-    mark_dirty(true);
-}
-
 void AppController::open_bonsai_view(ScreenMode return_to) {
     state_.bonsai_return_screen = return_to;
-    state_.bonsai_show_collection = false;
     state_.screen = ScreenMode::BONSAI_VIEW;
     mark_dirty(false);
 }
 
 void AppController::enter_hibernate() {
+    flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
     }
     state_.screen = ScreenMode::HIBERNATE;
     state_.posture_alert_active = false;
-    state_.break_reward_available = false;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
@@ -1394,6 +1407,6 @@ uint32_t AppController::seconds_until_nightly_sync() const {
     int now_sec = datetime_.hour * 3600 + datetime_.minute * 60 + datetime_.second;
     int target_sec = std::clamp(config_.nightly_sync_hour, 0, 23) * 3600;
     int delta = target_sec - now_sec;
-    if (delta <= 60) delta += 24 * 3600; // Next day
+    if (delta <= 0) delta += 24 * 3600; // Next day
     return static_cast<uint32_t>(delta);
 }

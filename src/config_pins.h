@@ -15,9 +15,27 @@ namespace Pins {
     // Single programmable physical button (Active LOW)
     constexpr int BTN_PRG  = 0;
 
-    // Battery voltage sense (switched divider to eliminate deep-sleep leakage)
-    constexpr int ADC_CTRL = 19;  // Active LOW: drive LOW only during ADC read
-    constexpr int BAT_ADC  = 20;  // ADC2 channel — read ONLY while Wi-Fi is OFF!
+    // Battery voltage sense (switched divider to eliminate deep-sleep leakage).
+    // NOTE: GPIO 19/20 share silicon pads with ESP32-S3 native USB D-/D+, so
+    // platformio.ini keeps ARDUINO_USB_CDC_ON_BOOT=0 and uses CP2102 UART0.
+    // Verify ADC_DIVIDER_RATIO against your PCB schematic with a multimeter.
+#if defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 12)
+    constexpr int ADC_CTRL = 19;             // V1.2: Active LOW P-MOSFET gate
+    constexpr int BAT_ADC  = 20;             // V1.2: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
+    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+#elif defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 111)
+    constexpr int ADC_CTRL = 19;             // V1.1.1: Active LOW P-MOSFET gate
+    constexpr int BAT_ADC  = 20;             // V1.1.1: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
+    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+#elif defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 11)
+    constexpr int ADC_CTRL = 19;             // V1.1: Active LOW P-MOSFET gate
+    constexpr int BAT_ADC  = 20;             // V1.1: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
+    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+#else
+    constexpr int ADC_CTRL = 19;             // Default / V1.0: Active LOW P-MOSFET gate
+    constexpr int BAT_ADC  = 20;             // Default / V1.0: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
+    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+#endif
 }
 
 namespace DisplaySpec {
@@ -25,5 +43,5 @@ namespace DisplaySpec {
     constexpr int HEIGHT = 122;
     constexpr int ROW_BYTES = (WIDTH + 7) / 8;        // 32 bytes/row (standard GFX 1-bit alignment)
     constexpr int BUFFER_BYTES = ROW_BYTES * HEIGHT;  // 3,904 bytes (< 4 KB RAM!)
-    constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 10;
+    constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 6;
 }

@@ -9,7 +9,7 @@ static const char WEB_PORTAL_HTML[] = R"HTML(<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FocusPaper — Panel Local</title>
 <style>
-:root{--bg:#f4f2ec;--card:#fffdf8;--ink:#181817;--muted:#68665f;--line:#d8d4c8}
+:root{--bg:#f4f2ec;--card:#fffdf8;--ink:#181817;--muted:#68665f;--line:#d8d4c8;--err:#9b1c1c}
 *{box-sizing:border-box}
 body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.45}
 .wrap{max-width:760px;margin:0 auto;padding:20px 16px 48px}
@@ -26,19 +26,27 @@ nav button.active{background:var(--ink);color:var(--card)}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);font-weight:600}
+.chk{flex-direction:row;align-items:center;gap:6px;font-weight:500;font-size:.78rem;color:var(--muted)}
 input,select{padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font-size:.92rem}
 input:focus,select:focus{outline:none;border-color:var(--ink)}
+.pw-wrap{display:flex;gap:6px;align-items:center}
+.pw-wrap input{flex:1;min-width:0}
 .btn{border:1.5px solid var(--ink);background:var(--ink);color:var(--card);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;font-size:.86rem}
 .btn.sec{background:transparent;color:var(--ink)}
 .btn.sm{padding:5px 9px;font-size:.78rem}
 .item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
 .item:last-child{border-bottom:none}
 .done{text-decoration:line-through;color:var(--muted)}
-.toast{position:fixed;bottom:18px;right:18px;background:var(--ink);color:var(--card);padding:10px 14px;border-radius:8px;font-size:.85rem;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast{position:fixed;bottom:18px;right:18px;max-width:calc(100vw - 36px);background:var(--ink);color:var(--card);padding:10px 14px;border-radius:8px;font-size:.85rem;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+.toast.err{background:var(--err)}
 .toast.show{opacity:1}
 .bars{display:flex;align-items:flex-end;gap:10px;height:130px;padding:12px 6px 4px;border-bottom:1.5px solid var(--ink)}
 .bar-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
 .bar{width:100%;max-width:34px;background:var(--ink);border-radius:4px 4px 0 0;min-height:3px}
+table{width:100%;border-collapse:collapse;font-size:.84rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--muted);font-weight:600;font-size:.78rem}
+td.num,th.num{text-align:right}
 .hidden{display:none}
 </style>
 </head>
@@ -79,7 +87,9 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
     <div class="card">
       <h2>Tareas de hoy</h2>
       <div class="row" style="margin-bottom:12px">
-        <input id="newTask" style="flex:1" placeholder="Ej. Resumir tema 5 de sistemas..." onkeydown="if(event.key==='Enter')addTask()">
+        <input id="newTask" style="flex:1;min-width:160px" maxlength="120" placeholder="Ej. Resumir tema 5 de sistemas..." onkeydown="if(event.key==='Enter')addTask()">
+        <input id="newTaskSubject" style="width:96px" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="Asig. (SO)" title="Asignatura opcional (máx. 8 caracteres)">
+        <input id="newTaskTarget" type="number" min="0" max="20" style="width:82px" placeholder="Meta p" title="Meta de pomodoros (0-20)">
         <button class="btn" onclick="addTask()">Añadir</button>
       </div>
       <div id="taskList"></div>
@@ -90,7 +100,7 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
     <div class="card">
       <h2>Exámenes y entregas (cuenta atrás)</h2>
       <div class="grid" style="margin-bottom:10px">
-        <label>Nombre del examen / entrega<input id="newDlTitle" placeholder="Ej. Examen Sistemas"></label>
+        <label>Nombre del examen / entrega<input id="newDlTitle" maxlength="120" placeholder="Ej. Examen Sistemas"></label>
         <label>Fecha objetivo<input type="date" id="newDlDate"></label>
       </div>
       <div class="row" style="margin-bottom:12px">
@@ -105,8 +115,8 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
     <div class="card">
       <h2>Frases de presión y motivación</h2>
       <div class="grid" style="margin-bottom:10px">
-        <label style="grid-column:1/-1">Frase<input id="newQuoteText" placeholder="Escribe una frase que te motive o te dé caña para estudiar..."></label>
-        <label>Autor / etiqueta<input id="newQuoteAuthor" placeholder="Ej. Realidad / Séneca"></label>
+        <label style="grid-column:1/-1">Frase<input id="newQuoteText" maxlength="240" placeholder="Escribe una frase que te motive o te dé caña para estudiar..."></label>
+        <label>Autor / etiqueta<input id="newQuoteAuthor" maxlength="64" placeholder="Ej. Realidad / Séneca"></label>
         <label>Tono de la frase
           <select id="newQuoteTone">
             <option value="tough">Presión / Caña (para empezar)</option>
@@ -127,6 +137,7 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
       <h2>Resumen y racha</h2>
       <div class="grid" id="statsKpis" style="margin-bottom:14px"></div>
       <div class="bars" id="statsBars"></div>
+      <div id="subjectSummary" style="margin-top:16px"></div>
       <div class="row" style="margin-top:14px;justify-content:space-between">
         <button class="btn sec sm" onclick="exportCsv()">Exportar CSV</button>
         <button class="btn sec sm" onclick="if(confirm('¿Reiniciar estadísticas?'))triggerAction('reset_stats')">Reiniciar</button>
@@ -184,162 +195,377 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
           </select>
         </label>
         <label>Hora sync nocturna (0-23h)<input type="number" id="nightlyHour" min="0" max="23"></label>
-        <label>Wi-Fi SSID (para NTP y Calendario)<input id="wifiSsid" placeholder="Tu red Wi-Fi"></label>
-        <label>Wi-Fi Contraseña<input type="password" id="wifiPass" placeholder="••••••••"></label>
-        <label style="grid-column:1/-1">Apple Calendar URL (webcal:// o https:// .ics)<input id="icalUrl" placeholder="webcal://pXX-caldav.icloud.com/published/2/..."></label>
+        <label>Wi-Fi SSID (para NTP y Calendario)<input id="wifiSsid" maxlength="32" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Tu red Wi-Fi"></label>
+        <label>Wi-Fi Contraseña
+          <div class="pw-wrap">
+            <input type="password" id="wifiPass" maxlength="64" autocapitalize="none" autocorrect="off" autocomplete="new-password" placeholder="Nueva contraseña Wi-Fi">
+            <button type="button" class="btn sec sm" id="togglePwBtn" onclick="toggleWifiPass()">Ver</button>
+          </div>
+          <label class="chk"><input type="checkbox" id="clearWifiPass"> Borrar clave guardada</label>
+        </label>
+        <label style="grid-column:1/-1">Apple Calendar URL (webcal:// o https:// .ics)
+          <input id="icalUrl" maxlength="512" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="webcal://pXX-caldav.icloud.com/published/2/...">
+          <label class="chk"><input type="checkbox" id="clearIcalUrl"> Borrar URL de calendario guardada</label>
+        </label>
+        <label style="grid-column:1/-1">Filtro calendario (.ics, palabras clave separadas por coma)
+          <input id="icalFilter" maxlength="200" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Examen, Entrega, Parcial">
+        </label>
       </div>
       <div class="row" style="margin-top:14px">
         <button class="btn" onclick="saveConfig()">Guardar ajustes</button>
         <button class="btn sec" onclick="syncCalendar(true)">Sincronizar NTP + Calendario</button>
         <button class="btn sec" onclick="exportBackup()">Backup JSON</button>
+        <button class="btn sec" onclick="document.getElementById('backupFile').click()">Restaurar Backup JSON</button>
+        <input type="file" id="backupFile" accept="application/json,.json" class="hidden" onchange="restoreBackup(this)">
       </div>
+      <div class="sub" style="margin-top:8px">El backup JSON omite la contraseña Wi-Fi y enmascara la URL .ics por seguridad.</div>
     </div>
   </section>
 </div>
 <div class="toast" id="toast"></div>
 <script>
-let S={config:{},tasks:[],deadlines:[],quotes:[],stats:{}};
-function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2000);}
-function showTab(id,btn){document.querySelectorAll('section').forEach(s=>s.classList.add('hidden'));document.getElementById('tab-'+id).classList.remove('hidden');document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));btn.classList.add('active');}
-async function loadAll(){const r=await fetch('/api/state');S=await r.json();renderAll();}
+let S={config:{profiles:[]},tasks:[],deadlines:[],quotes:[],stats:{history:[]},sensors:{battery_pct:0}};
+let toastTimer=null;
+let idSeq=0;
+function nextId(arr){const m=(arr||[]).reduce((a,x)=>Math.max(a,Number(x&&x.id)||0),0);idSeq=Math.max(idSeq+1,m+1);return idSeq;}
+function toast(m,isErr){
+  const t=document.getElementById('toast');
+  t.textContent=m;
+  t.classList.toggle('err',!!isErr);
+  t.classList.add('show');
+  if(toastTimer)clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{t.classList.remove('show');toastTimer=null;},isErr?3500:2200);
+}
+function showTab(id,btn){
+  document.querySelectorAll('section').forEach(s=>s.classList.add('hidden'));
+  document.getElementById('tab-'+id).classList.remove('hidden');
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+}
+function toggleWifiPass(){
+  const inp=document.getElementById('wifiPass');
+  const btn=document.getElementById('togglePwBtn');
+  if(inp.type==='password'){inp.type='text';btn.textContent='Ocultar';}
+  else{inp.type='password';btn.textContent='Ver';}
+}
+async function apiPost(url,payload){
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-FocusPaper':'1'},body:JSON.stringify(payload)});
+  let data={};try{data=await r.json();}catch(_){}
+  if(!r.ok)throw new Error(data.error||('Error HTTP '+r.status));
+  return data;
+}
+async function loadAll(){
+  try{
+    const r=await fetch('/api/state',{cache:'no-store'});
+    let data={};try{data=await r.json();}catch(_){}
+    if(!r.ok)throw new Error(data.error||('Error HTTP '+r.status));
+    S=data;
+    renderAll();
+  }catch(e){
+    toast('No se pudo cargar el estado: '+(e.message||'sin conexión'),true);
+  }
+}
 function fmtDayKey(k){const s=String(k);return s.length===8?`${s.slice(6,8)}/${s.slice(4,6)}/${s.slice(0,4)}`:s;}
+function fmtDayIso(k){const s=String(k);return s.length===8?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:s;}
 function renderAll(){
+  const cfg=S.config||{};
+  const stats=S.stats||{};
+  const sens=S.sensors||{};
+  const profiles=Array.isArray(cfg.profiles)?cfg.profiles:[];
+  const tasks=Array.isArray(S.tasks)?S.tasks:[];
+  const deadlines=Array.isArray(S.deadlines)?S.deadlines:[];
+  const quotes=Array.isArray(S.quotes)?S.quotes:[];
+  const history=Array.isArray(stats.history)?stats.history:[];
+
   const p=document.getElementById('statusPills');
-  p.innerHTML=`<span class="pill">Bat ${S.sensors.battery_pct}%</span><span class="pill">Racha ${S.stats.current_streak_days}d</span><span class="pill">Hoy ${S.today_sessions}/${S.config.daily_goal_sessions}</span>`;
+  p.innerHTML=`<span class="pill">Bat ${sens.battery_pct??0}%</span><span class="pill">Racha ${stats.current_streak_days??0}d</span><span class="pill">Hoy ${S.today_sessions??0}/${cfg.daily_goal_sessions??6}</span>`;
   // Profiles
   const pl=document.getElementById('profileList');
-  pl.innerHTML=S.config.profiles.map((pr,i)=>`
+  pl.innerHTML=profiles.map((pr,i)=>`
     <div class="item" style="flex-wrap:wrap">
       <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)">
-        <input type="radio" name="activeProf" ${i===S.config.active_profile_idx?'checked':''} onchange="S.config.active_profile_idx=${i}">
-        <input value="${esc(pr.name)}" style="width:110px" onchange="S.config.profiles[${i}].name=this.value">
+        <input type="radio" name="activeProf" ${i===cfg.active_profile_idx?'checked':''} onchange="S.config.active_profile_idx=${i}">
+        <input value="${esc(pr.name)}" maxlength="64" style="width:110px" onchange="S.config.profiles[${i}].name=this.value">
       </label>
       <div class="row">
         <label>Focus<input type="number" min="1" max="180" style="width:64px" value="${pr.focus_min}" onchange="S.config.profiles[${i}].focus_min=+this.value"></label>
         <label>Corto<input type="number" min="1" max="60" style="width:60px" value="${pr.short_break_min}" onchange="S.config.profiles[${i}].short_break_min=+this.value"></label>
         <label>Largo<input type="number" min="1" max="90" style="width:60px" value="${pr.long_break_min}" onchange="S.config.profiles[${i}].long_break_min=+this.value"></label>
         <label>Ciclos<input type="number" min="1" max="12" style="width:56px" value="${pr.cycles_before_long}" onchange="S.config.profiles[${i}].cycles_before_long=+this.value"></label>
-        ${S.config.profiles.length>1?`<button class="btn sec sm" onclick="S.config.profiles.splice(${i},1);if(S.config.active_profile_idx>=S.config.profiles.length)S.config.active_profile_idx=0;renderAll()">×</button>`:''}
+        ${profiles.length>1?`<button class="btn sec sm" onclick="S.config.profiles.splice(${i},1);if(S.config.active_profile_idx>=S.config.profiles.length)S.config.active_profile_idx=0;renderAll()">×</button>`:''}
       </div>
     </div>`).join('');
   // Device settings
-  document.getElementById('dailyGoal').value=S.config.daily_goal_sessions;
-  document.getElementById('idleRefresh').value=String(S.config.idle_refresh_min);
-  document.getElementById('quoteMode').value=String(S.config.quote_mode||0);
-  document.getElementById('webTimeout').value=S.config.web_timeout_min;
-  document.getElementById('postureMin').value=String(S.config.posture_reminder_min??10);
-  document.getElementById('streakGrace').value=String(S.config.streak_grace_days??1);
-  document.getElementById('autoHibMin').value=String(S.config.auto_hibernate_min??120);
-  document.getElementById('nightlySync').value=String(S.config.nightly_sync_enabled);
-  document.getElementById('nightlyHour').value=S.config.nightly_sync_hour;
-  document.getElementById('wifiSsid').value=S.config.wifi_ssid||'';
-  document.getElementById('wifiPass').value=S.config.wifi_password||'';
-  document.getElementById('icalUrl').value=S.config.ical_url||'';
+  document.getElementById('dailyGoal').value=cfg.daily_goal_sessions??6;
+  document.getElementById('idleRefresh').value=String(cfg.idle_refresh_min??30);
+  document.getElementById('quoteMode').value=String(cfg.quote_mode??0);
+  document.getElementById('webTimeout').value=cfg.web_timeout_min??5;
+  document.getElementById('postureMin').value=String(cfg.posture_reminder_min??10);
+  document.getElementById('streakGrace').value=String(cfg.streak_grace_days??1);
+  document.getElementById('autoHibMin').value=String(cfg.auto_hibernate_min??120);
+  document.getElementById('nightlySync').value=String(!!cfg.nightly_sync_enabled);
+  document.getElementById('nightlyHour').value=cfg.nightly_sync_hour??4;
+  document.getElementById('wifiSsid').value=cfg.wifi_ssid||'';
+  const pw=document.getElementById('wifiPass');
+  pw.value='';
+  pw.placeholder=cfg.wifi_password_set?'•••••••• (guardada)':'Nueva contraseña Wi-Fi';
+  document.getElementById('clearWifiPass').checked=false;
+  const iu=document.getElementById('icalUrl');
+  iu.value='';
+  iu.placeholder=cfg.ical_url_set?(cfg.ical_url||'URL guardada'):'webcal://pXX-caldav.icloud.com/published/2/...';
+  document.getElementById('clearIcalUrl').checked=false;
+  document.getElementById('icalFilter').value=cfg.ical_filter_keywords||'';
   // Tasks
   const tl=document.getElementById('taskList');
-  tl.innerHTML=S.tasks.length?S.tasks.map((t,i)=>`
+  tl.innerHTML=tasks.length?tasks.map((t,i)=>{
+    const subj=(t.subject||'').trim();
+    const cp=t.completed_pomodoros||0;
+    const tp=t.target_pomodoros||0;
+    const pTxt=tp>0?`${cp}/${tp}p`:(cp?`${cp}p`:'');
+    return `
     <div class="item">
-      <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-weight:500">
+      <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);font-weight:500;flex-wrap:wrap">
         <input type="checkbox" ${t.done?'checked':''} onchange="S.tasks[${i}].done=this.checked;saveTasks()">
+        ${subj?`<span class="pill">[${esc(subj)}]</span>`:''}
         <span class="${t.done?'done':''}">${esc(t.title)}</span>
-        ${t.completed_pomodoros?`<span class="pill">${t.completed_pomodoros}p</span>`:''}
+        ${pTxt?`<span class="pill">${pTxt}</span>`:''}
       </label>
       <button class="btn sec sm" onclick="S.tasks.splice(${i},1);saveTasks()">Borrar</button>
-    </div>`).join(''):'<div class="sub">No hay tareas todavía.</div>';
+    </div>`;}).join(''):'<div class="sub">No hay tareas todavía.</div>';
   // Deadlines
   const dl=document.getElementById('deadlineList');
-  dl.innerHTML=(S.deadlines&&S.deadlines.length)?S.deadlines.map((d,i)=>`
+  dl.innerHTML=deadlines.length?deadlines.map((d,i)=>`
     <div class="item">
       <div><strong>${esc(d.title)}</strong><div class="sub">Fecha objetivo: ${fmtDayKey(d.target_day_key)}</div></div>
       <button class="btn sec sm" onclick="S.deadlines.splice(${i},1);saveDeadlines()">Borrar</button>
     </div>`).join(''):'<div class="sub">No hay exámenes ni entregas configuradas.</div>';
   // Quotes
   const ql=document.getElementById('quoteList');
-  ql.innerHTML=S.quotes.map((q,i)=>`
+  ql.innerHTML=quotes.map((q,i)=>`
     <div class="item">
       <div><span class="pill" style="margin-right:6px">${q.tone==='tough'?'Caña':'Motiva'}</span><strong>“${esc(q.text)}”</strong><div class="sub">— ${esc(q.author||'Anónimo')}</div></div>
-      ${S.quotes.length>1?`<button class="btn sec sm" onclick="S.quotes.splice(${i},1);saveQuotes()">×</button>`:''}
+      ${quotes.length>1?`<button class="btn sec sm" onclick="S.quotes.splice(${i},1);saveQuotes()">×</button>`:''}
     </div>`).join('');
   // Stats
-  const bxp=S.stats.bonsai_xp||0;
+  const bxp=stats.bonsai_xp||0;
   const bstage=bxp>=700?'Jardín Zen':bxp>=350?'Floración':bxp>=150?'Bonsái':bxp>=50?'Brote':'Semilla';
-  let bcnt=0,bm=(S.stats.badges_mask||0)&0xFFF;while(bm){bcnt+=bm&1;bm>>=1;}
+  const bspecies=['Pino','Cerezo','Arce'][stats.bonsai_species||0]||'Pino';
+  const btrees=stats.bonsai_completed_trees||0;
+  const bvit=stats.bonsai_vitality??3;
   document.getElementById('statsKpis').innerHTML=`
-    <div class="card" style="margin:0"><div class="sub">Racha actual</div><strong style="font-size:1.3rem">${S.stats.current_streak_days} días</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Mejor racha</div><strong style="font-size:1.3rem">${S.stats.best_streak_days} días</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Total sesiones</div><strong style="font-size:1.3rem">${S.stats.total_sessions}</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Tiempo total</div><strong style="font-size:1.3rem">${(S.stats.total_minutes/60).toFixed(1)} h</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Abandonos</div><strong style="font-size:1.3rem">${S.stats.total_abandoned||0}</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Mi Bonsái</div><strong style="font-size:1.1rem">${bstage} · ${bxp} XP</strong><div class="sub">${bcnt}/12 medallas</div></div>`;
-  const hist=S.stats.history.slice(-7);
-  const maxS=Math.max(S.config.daily_goal_sessions,...hist.map(h=>h.sessions),1);
+    <div class="card" style="margin:0"><div class="sub">Racha actual</div><strong style="font-size:1.3rem">${stats.current_streak_days??0} días</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Mejor racha</div><strong style="font-size:1.3rem">${stats.best_streak_days??0} días</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Total sesiones</div><strong style="font-size:1.3rem">${stats.total_sessions??0}</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Tiempo total</div><strong style="font-size:1.3rem">${((stats.total_minutes??0)/60).toFixed(1)} h</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Abandonos</div><strong style="font-size:1.3rem">${stats.total_abandoned||0}</strong></div>
+    <div class="card" style="margin:0"><div class="sub">Mi Bonsái · ${bspecies}</div><strong style="font-size:1.1rem">${bstage} · ${bxp} XP</strong><div class="sub">Vitalidad: ${bvit}/3 · Invernadero: ${btrees} ${btrees===1?'árbol':'árboles'}</div></div>`;
+  const hist=history.slice(-7);
+  const maxS=Math.max(cfg.daily_goal_sessions??6,...hist.map(h=>h.sessions),1);
   const days=['L','M','X','J','V','S','D'];
   document.getElementById('statsBars').innerHTML=hist.length?hist.map(h=>`
     <div class="bar-col"><div class="sub">${h.sessions}</div><div class="bar" style="height:${Math.max(4,Math.round((h.sessions/maxS)*90))}px"></div><div class="sub">${days[h.weekday]||'?'}</div></div>`).join(''):'<div class="sub">Completa tu primera sesión para ver el historial.</div>';
+  // Subject summary
+  const ssum=buildSubjectSummary();
+  const sdiv=document.getElementById('subjectSummary');
+  sdiv.innerHTML=ssum.length?`<h3 style="margin:0 0 8px;font-size:.92rem">Resumen por asignatura</h3>
+    <table><thead><tr><th>Asignatura</th><th class="num">Tareas</th><th class="num">Pom.</th><th class="num">Min est.</th></tr></thead>
+    <tbody>${ssum.map(r=>`<tr><td>${esc(r.subject)}</td><td class="num">${r.done}/${r.tasks}</td><td class="num">${r.target>0?`${r.pomodoros}/${r.target}`:r.pomodoros}</td><td class="num">${r.minutes}</td></tr>`).join('')}</tbody></table>`:'';
+}
+function buildSubjectSummary(){
+  const cfg=S.config||{};
+  const profiles=Array.isArray(cfg.profiles)?cfg.profiles:[];
+  const prof=profiles[cfg.active_profile_idx]||profiles[0]||{};
+  const focusMin=Math.max(1,Number(prof.focus_min)||25);
+  const tasks=Array.isArray(S.tasks)?S.tasks:[];
+  const map=new Map();
+  for(const t of tasks){
+    const raw=(t&&t.subject?String(t.subject):'').trim();
+    const label=raw||'General';
+    const key=label.toUpperCase();
+    if(!map.has(key))map.set(key,{subject:label,tasks:0,done:0,pomodoros:0,target:0,minutes:0});
+    const row=map.get(key);
+    row.tasks+=1;
+    if(t.done)row.done+=1;
+    const p=Math.max(0,Number(t.completed_pomodoros)||0);
+    const tg=Math.max(0,Number(t.target_pomodoros)||0);
+    row.pomodoros+=p;
+    row.target+=tg;
+    row.minutes+=p*focusMin;
+  }
+  return Array.from(map.values()).sort((a,b)=>b.pomodoros-a.pomodoros||b.tasks-a.tasks||a.subject.localeCompare(b.subject));
 }
 function esc(s){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
-function addProfile(){S.config.profiles.push({name:'Nuevo',focus_min:30,short_break_min:5,long_break_min:15,cycles_before_long:4});renderAll();}
+function csvCell(v){let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\n\r]/.test(s)?`"${s.replace(/"/g,'""')}"`:s;}
+function downloadBlob(blob,filename){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=filename;a.rel='noopener';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function addProfile(){
+  if(!Array.isArray(S.config.profiles))S.config.profiles=[];
+  if(S.config.profiles.length>=8){toast('Máximo 8 perfiles',true);return;}
+  S.config.profiles.push({name:'Nuevo',focus_min:30,short_break_min:5,long_break_min:15,cycles_before_long:4});
+  renderAll();
+}
 async function saveConfig(){
-  S.config.daily_goal_sessions=+document.getElementById('dailyGoal').value||6;
-  S.config.idle_refresh_min=+document.getElementById('idleRefresh').value||30;
-  S.config.quote_mode=+document.getElementById('quoteMode').value||0;
-  S.config.web_timeout_min=+document.getElementById('webTimeout').value||5;
-  S.config.posture_reminder_min=+document.getElementById('postureMin').value;
-  S.config.streak_grace_days=+document.getElementById('streakGrace').value;
-  S.config.auto_hibernate_min=+document.getElementById('autoHibMin').value;
-  S.config.nightly_sync_enabled=document.getElementById('nightlySync').value==='true';
-  S.config.nightly_sync_hour=+document.getElementById('nightlyHour').value||4;
-  S.config.wifi_ssid=document.getElementById('wifiSsid').value;
-  S.config.wifi_password=document.getElementById('wifiPass').value;
-  S.config.ical_url=document.getElementById('icalUrl').value.trim();
-  await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.config)});
-  toast('Configuración guardada');loadAll();
+  const dg=parseInt(document.getElementById('dailyGoal').value,10);
+  const ir=parseInt(document.getElementById('idleRefresh').value,10);
+  const qm=parseInt(document.getElementById('quoteMode').value,10);
+  const wt=parseInt(document.getElementById('webTimeout').value,10);
+  const pm=parseInt(document.getElementById('postureMin').value,10);
+  const sg=parseInt(document.getElementById('streakGrace').value,10);
+  const ah=parseInt(document.getElementById('autoHibMin').value,10);
+  const nh=parseInt(document.getElementById('nightlyHour').value,10);
+  const payload={
+    active_profile_idx:S.config.active_profile_idx??0,
+    daily_goal_sessions:Number.isFinite(dg)?dg:6,
+    idle_refresh_min:Number.isFinite(ir)?ir:30,
+    quote_mode:Number.isFinite(qm)?qm:0,
+    web_timeout_min:Number.isFinite(wt)?wt:5,
+    posture_reminder_min:Number.isFinite(pm)?pm:10,
+    streak_grace_days:Number.isFinite(sg)?sg:1,
+    auto_hibernate_min:Number.isFinite(ah)?ah:120,
+    nightly_sync_enabled:document.getElementById('nightlySync').value==='true',
+    nightly_sync_hour:(Number.isFinite(nh)&&nh>=0&&nh<=23)?nh:4,
+    ical_filter_keywords:document.getElementById('icalFilter').value.trim(),
+    wifi_ssid:document.getElementById('wifiSsid').value,
+    profiles:S.config.profiles||[]
+  };
+  const clearPw=document.getElementById('clearWifiPass').checked;
+  const newPw=document.getElementById('wifiPass').value;
+  if(clearPw)payload.clear_wifi_password=true;
+  else if(newPw.length>0)payload.wifi_password=newPw;
+
+  const clearIu=document.getElementById('clearIcalUrl').checked;
+  const newIu=document.getElementById('icalUrl').value.trim();
+  if(clearIu)payload.clear_ical_url=true;
+  else if(newIu.length>0)payload.ical_url=newIu;
+
+  try{
+    await apiPost('/api/config',payload);
+    toast('Configuración guardada');
+    await loadAll();
+    return true;
+  }catch(e){
+    toast('Error al guardar ajustes: '+e.message,true);
+    return false;
+  }
 }
 async function addTask(){
   const inp=document.getElementById('newTask');const title=inp.value.trim();if(!title)return;
-  S.tasks.push({id:Date.now()%1000000,title,done:false,completed_pomodoros:0});inp.value='';await saveTasks();
+  if(!Array.isArray(S.tasks))S.tasks=[];
+  if(S.tasks.length>=40){toast('Máximo 40 tareas',true);return;}
+  const subjInp=document.getElementById('newTaskSubject');
+  const tgtInp=document.getElementById('newTaskTarget');
+  const subject=Array.from(subjInp.value.trim()).slice(0,8).join('');
+  const tg=parseInt(tgtInp.value,10);
+  const target_pomodoros=(Number.isFinite(tg)&&tg>=0)?Math.min(20,tg):0;
+  S.tasks.push({id:nextId(S.tasks),title,subject,done:false,completed_pomodoros:0,target_pomodoros});
+  inp.value='';subjInp.value='';tgtInp.value='';
+  await saveTasks();
 }
 async function saveTasks(){
-  await fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.tasks)});
-  toast('Tareas actualizadas');loadAll();
+  try{
+    await apiPost('/api/tasks',S.tasks);
+    toast('Tareas actualizadas');
+    await loadAll();
+  }catch(e){
+    toast('Error al guardar tareas: '+e.message,true);
+    await loadAll();
+  }
 }
 async function addDeadline(){
   const t=document.getElementById('newDlTitle');const d=document.getElementById('newDlDate');
   if(!t.value.trim()||!d.value)return;
+  if(!Array.isArray(S.deadlines))S.deadlines=[];
+  if(S.deadlines.length>=40){toast('Máximo 40 entregas',true);return;}
   const key=Number(d.value.replace(/-/g,''));
-  S.deadlines.push({id:Date.now()%1000000,title:t.value.trim(),target_day_key:key});
+  S.deadlines.push({id:nextId(S.deadlines),title:t.value.trim(),target_day_key:key});
   t.value='';d.value='';await saveDeadlines();
 }
 async function saveDeadlines(){
-  await fetch('/api/deadlines',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.deadlines)});
-  toast('Entregas actualizadas');loadAll();
+  try{
+    await apiPost('/api/deadlines',S.deadlines);
+    toast('Entregas actualizadas');
+    await loadAll();
+  }catch(e){
+    toast('Error al guardar entregas: '+e.message,true);
+    await loadAll();
+  }
 }
 async function addQuote(){
   const t=document.getElementById('newQuoteText');const a=document.getElementById('newQuoteAuthor');
   const tone=document.getElementById('newQuoteTone').value||'tough';
   if(!t.value.trim())return;
+  if(!Array.isArray(S.quotes))S.quotes=[];
+  if(S.quotes.length>=60){toast('Máximo 60 frases',true);return;}
   S.quotes.push({text:t.value.trim(),author:a.value.trim()||(tone==='tough'?'Sin excusas':'Anónimo'),tone});t.value='';a.value='';await saveQuotes();
 }
 async function saveQuotes(){
-  await fetch('/api/quotes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S.quotes)});
-  toast('Frases actualizadas');loadAll();
+  try{
+    await apiPost('/api/quotes',S.quotes);
+    toast('Frases actualizadas');
+    await loadAll();
+  }catch(e){
+    toast('Error al guardar frases: '+e.message,true);
+    await loadAll();
+  }
 }
 async function triggerAction(name){
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:name})});
-  toast('Acción aplicada');loadAll();
+  try{
+    await apiPost('/api/action',{action:name});
+    toast('Acción aplicada');
+    await loadAll();
+  }catch(e){
+    toast('Error: '+e.message,true);
+  }
 }
 async function syncCalendar(saveFirst){
-  if(saveFirst) await saveConfig();
-  await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'sync_now'})});
-  await loadAll();
-  toast('Sincronizado: '+(S.deadlines?S.deadlines.length:0)+' entregas futuras');
+  if(saveFirst){
+    const saved=await saveConfig();
+    if(!saved)return;
+  }
+  try{
+    await apiPost('/api/action',{action:'sync_now'});
+    await loadAll();
+    toast('Sincronizado: '+((S.deadlines&&S.deadlines.length)||0)+' entregas futuras');
+  }catch(e){
+    toast('Fallo al sincronizar: '+e.message,true);
+  }
 }
 function exportCsv(){
-  const rows=['fecha,sesiones,minutos,abandonos',...S.stats.history.map(h=>`${h.day_key},${h.sessions},${h.focus_minutes},${h.abandoned||0}`)];
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='focuspaper_stats.csv';a.click();
+  const hist=(S.stats&&Array.isArray(S.stats.history))?S.stats.history:[];
+  const rows=['fecha,sesiones,minutos,abandonos',...hist.map(h=>[fmtDayIso(h.day_key),h.sessions,h.focus_minutes,h.abandoned||0].map(csvCell).join(','))];
+  const ssum=buildSubjectSummary();
+  if(ssum.length){
+    rows.push('');
+    rows.push('asignatura,tareas,hechas,pomodoros,meta_pomodoros,minutos_est');
+    for(const r of ssum){
+      rows.push([r.subject,r.tasks,r.done,r.pomodoros,r.target,r.minutes].map(csvCell).join(','));
+    }
+  }
+  downloadBlob(new Blob(['\uFEFF'+rows.join('\n')],{type:'text/csv;charset=utf-8'}),'focuspaper_stats.csv');
 }
 function exportBackup(){
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));a.download='focuspaper_backup.json';a.click();
+  downloadBlob(new Blob([JSON.stringify(S,null,2)],{type:'application/json;charset=utf-8'}),'focuspaper_backup.json');
+  toast('Backup descargado (credenciales omitidas)');
+}
+async function restoreBackup(inp){
+  const f=inp.files&&inp.files[0];inp.value='';if(!f)return;
+  try{
+    const txt=await f.text();
+    const data=JSON.parse(txt);
+    if(!data||typeof data!=='object')throw new Error('JSON inválido');
+    if(!confirm('¿Restaurar backup? Los datos actuales se sobrescribirán (la clave Wi-Fi se conserva si no viene incluida).'))return;
+    const res=await apiPost('/api/backup',data);
+    await loadAll();
+    if(res&&res.stats_restored===true)toast('Backup restaurado (incl. estadísticas)');
+    else toast('Backup restaurado');
+  }catch(e){
+    toast('Error al restaurar backup: '+e.message,true);
+  }
 }
 loadAll();
 </script>

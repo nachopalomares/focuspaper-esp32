@@ -15,7 +15,9 @@ AppStats default_stats();
 
 // JSON serialization / deserialization (shared between storage files & Web API)
 std::string serialize_config(const AppConfig& cfg);
+std::string serialize_config_redacted(const AppConfig& cfg);
 bool deserialize_config(const std::string& json, AppConfig& cfg);
+bool deserialize_config_preserve_secrets(const std::string& json, AppConfig& cfg);
 
 std::string serialize_tasks(const std::vector<TaskItem>& tasks);
 bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks);

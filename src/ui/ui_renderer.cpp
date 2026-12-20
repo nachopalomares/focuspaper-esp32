@@ -9,6 +9,30 @@ namespace {
 
 constexpr int W = DisplaySpec::WIDTH; // 250
 
+const char* bonsai_species_name(int species) {
+    static const char* NAMES[3] = {"Pino", "Cerezo", "Arce"};
+    if (species < 0 || species > 2) return NAMES[0];
+    return NAMES[species];
+}
+
+std::string format_task_label(const TaskItem& t) {
+    if (!t.subject.empty()) return "[" + t.subject + "] " + t.title;
+    return t.title;
+}
+
+std::string format_task_progress(const TaskItem& t) {
+    char buf[16];
+    if (t.target_pomodoros > 0) {
+        std::snprintf(buf, sizeof(buf), "%d/%dp", t.completed_pomodoros, t.target_pomodoros);
+        return buf;
+    }
+    if (t.completed_pomodoros > 0) {
+        std::snprintf(buf, sizeof(buf), "%dp", t.completed_pomodoros);
+        return buf;
+    }
+    return "";
+}
+
 void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& right_mid,
                   const SensorData& s, bool inverted) {
     if (inverted) {
@@ -17,7 +41,8 @@ void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& rig
         c.draw_hline(0, 15, W, Canvas1Bit::BLACK);
     }
     bool fg = inverted ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
-    c.draw_text(6, 2, left, FontStyle::UI_BOLD, fg);
+    FontStyle right_style = inverted ? FontStyle::UI_BOLD : FontStyle::UI;
+    c.draw_text(6, 0, left, FontStyle::UI_BOLD, fg);
 
     int shown_pct = s.display_battery_pct();
     const int bat_x = 224; // 21px wide (224..244) -> 4 segmented bars
@@ -26,19 +51,35 @@ void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& rig
     char pct_buf[8];
     std::snprintf(pct_buf, sizeof(pct_buf), "%d%%", shown_pct);
     int left_end = 6 + c.measure_text_width(left, FontStyle::UI_BOLD);
-    int pct_w = c.measure_text_width(pct_buf, FontStyle::UI);
-    int mid_w = right_mid.empty() ? 0 : c.measure_text_width(right_mid, FontStyle::UI);
+    int pct_w = c.measure_text_width(pct_buf, right_style);
+    int mid_w = right_mid.empty() ? 0 : c.measure_text_width(right_mid, right_style);
 
     int right_cursor = bat_x - 3;
     // Always show exact % next to the 4-bar icon when it fits without colliding with left/mid text
-    int needed_for_both = pct_w + (mid_w > 0 ? (mid_w + 9) : 0);
+    int needed_for_both = pct_w + (mid_w > 0 ? (mid_w + 8) : 0);
     if (right_cursor - needed_for_both >= left_end + 5) {
-        c.draw_text_right(right_cursor, 2, pct_buf, FontStyle::UI, fg);
-        right_cursor -= (pct_w + 9);
+        c.draw_text_right(right_cursor, 0, pct_buf, right_style, fg);
+        right_cursor -= (pct_w + 8);
     }
     if (!right_mid.empty() && right_cursor - mid_w >= left_end + 4) {
-        c.draw_text_right(right_cursor, 2, right_mid, FontStyle::UI, fg);
+        c.draw_text_right(right_cursor, 0, right_mid, right_style, fg);
     }
+}
+
+// Paper-first selection primitives: double black border + 4px left bar, zero giant black fills
+void draw_selectable_row(Canvas1Bit& c, int x, int y, int w, int h, bool selected) {
+    if (selected) {
+        c.fill_round_rect(x, y, w, h, 2, Canvas1Bit::WHITE);
+        c.draw_round_rect(x, y, w, h, 2, Canvas1Bit::BLACK);
+        c.draw_round_rect(x + 1, y + 1, w - 2, h - 2, 1, Canvas1Bit::BLACK);
+        c.fill_rect(x, y + 1, 4, h - 2, Canvas1Bit::BLACK);
+    } else {
+        c.draw_round_rect(x, y, w, h, 2, Canvas1Bit::BLACK);
+    }
+}
+
+void draw_selectable_card(Canvas1Bit& c, int x, int y, int w, int h, bool selected) {
+    draw_selectable_row(c, x, y, w, h, selected);
 }
 
 void draw_dotted_vline(Canvas1Bit& c, int x, int y, int h, int step = 3) {
@@ -57,20 +98,22 @@ void draw_scrollbar(Canvas1Bit& c, int x, int y, int h, int total, int visible, 
 // Shown ONLY on screens with non-standard 1x / L actions (2x is always Back/Exit, never repeated)
 void draw_special_dock(Canvas1Bit& c, const std::string& a1, const std::string& aL) {
     c.draw_hline(0, 104, W, Canvas1Bit::BLACK);
+    auto chip_width = [&](const char* key, const std::string& label) {
+        return c.measure_text_width(key, FontStyle::UI_BOLD) + 6 + 5 + c.measure_text_width(label, FontStyle::UI);
+    };
     auto draw_chip = [&](int x, const char* key, const std::string& label) {
         int kw = c.measure_text_width(key, FontStyle::UI_BOLD) + 6;
         c.fill_round_rect(x, 106, kw, 14, 2, Canvas1Bit::BLACK);
-        c.draw_text(x + 3, 106, key, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-        c.draw_text(x + kw + 5, 107, label, FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text(x + 3, 105, key, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text(x + kw + 5, 105, label, FontStyle::UI, Canvas1Bit::BLACK);
     };
     if (!a1.empty() && aL.empty()) {
-        int kw = c.measure_text_width("1x", FontStyle::UI_BOLD) + 6;
-        int lw = c.measure_text_width(a1, FontStyle::UI);
-        int cx = (W - (kw + 5 + lw)) / 2;
-        draw_chip(cx, "1x", a1);
+        draw_chip((W - chip_width("1x", a1)) / 2, "1x", a1);
+    } else if (a1.empty() && !aL.empty()) {
+        draw_chip((W - chip_width("L", aL)) / 2, "L", aL);
     } else {
-        if (!a1.empty()) draw_chip(12,  "1x", a1);
-        if (!aL.empty()) draw_chip(132, "L",  aL);
+        if (!a1.empty()) draw_chip(8, "1x", a1);
+        if (!aL.empty()) draw_chip(W - 8 - chip_width("L", aL), "L", aL);
     }
 }
 
@@ -87,8 +130,7 @@ void render_idle(const AppController& app, Canvas1Bit& c) {
     if (zero_today && app.streak_broken()) {
         std::snprintf(left_hdr, sizeof(left_hdr), "RACHA ROTA · 0 min hoy");
     } else if (dl) {
-        std::string stitle = dl->title;
-        if (stitle.size() > 16) stitle = stitle.substr(0, 16);
+        std::string stitle = Canvas1Bit::utf8_truncate_chars(dl->title, 14);
         if (days_left == 0)      std::snprintf(left_hdr, sizeof(left_hdr), "%s · ¡HOY!", stitle.c_str());
         else if (days_left == 1) std::snprintf(left_hdr, sizeof(left_hdr), "%s · Mañana", stitle.c_str());
         else                     std::snprintf(left_hdr, sizeof(left_hdr), "%s · %dd", stitle.c_str(), days_left);
@@ -123,30 +165,44 @@ void render_idle(const AppController& app, Canvas1Bit& c) {
     int bat_shown = sens.display_battery_pct();
     if (bat_shown <= 15 && !sens.usb_powered) {
         char low_buf[40];
-        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", bat_shown);
+        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · USB-C", bat_shown);
         c.fill_round_rect(8, 104, W - 16, 16, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(W / 2, 106, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text_centered(W / 2, 104, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {
         const TaskItem* t = app.active_task();
         char dur_tag[16];
         std::snprintf(dur_tag, sizeof(dur_tag), "%dm", prof.focus_min);
+        int pill_w = c.measure_text_width(dur_tag, FontStyle::UI_BOLD) + 10;
+        int pill_x = W - 8 - pill_w;
+        int right_limit = pill_x - 6;
         c.draw_checkbox(10, 107, false, Canvas1Bit::BLACK);
         if (t && !t->done) {
-            c.draw_text_wrapped(23, 106, 186, 1, 12, t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+            std::string pstr = format_task_progress(*t);
+            if (!pstr.empty()) {
+                int p_w = c.measure_text_width(pstr, FontStyle::UI);
+                c.draw_text_right(right_limit, 104, pstr, FontStyle::UI, Canvas1Bit::BLACK);
+                right_limit -= (p_w + 5);
+            }
+            int task_max_w = std::max(40, right_limit - 23);
+            c.draw_text_wrapped(23, 104, task_max_w, 1, 12, format_task_label(*t), FontStyle::UI, false, Canvas1Bit::BLACK);
         } else {
-            c.draw_text(23, 106, "Sesión libre de enfoque", FontStyle::UI, Canvas1Bit::BLACK);
+            c.draw_text(23, 104, "Sesión libre de enfoque", FontStyle::UI, Canvas1Bit::BLACK);
         }
-        int pill_w = c.measure_text_width(dur_tag, FontStyle::UI_BOLD) + 10;
-        c.fill_round_rect(W - 8 - pill_w, 105, pill_w, 14, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(W - 8 - pill_w / 2, 106, dur_tag, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.fill_round_rect(pill_x, 105, pill_w, 14, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(pill_x + pill_w / 2, 104, dur_tag, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     }
 }
 
 void render_menu(const AppController& app, Canvas1Bit& c) {
+    const bool secondary = app.state().menu_secondary;
+    const int count = secondary ? 5 : 6;
     int sel = app.state().menu_idx;
+    if (sel < 0) sel = 0;
+    if (sel >= count) sel = count - 1;
+
     char cnt[12];
-    std::snprintf(cnt, sizeof(cnt), "%d/%d", sel + 1, AppController::MENU_ITEM_COUNT);
-    draw_top_bar(c, "MENÚ PRINCIPAL", cnt, app.last_sensors(), false);
+    std::snprintf(cnt, sizeof(cnt), "%d/%d", sel + 1, count);
+    draw_top_bar(c, secondary ? "MÁS OPCIONES" : "MENÚ PRINCIPAL", cnt, app.last_sensors(), false);
 
     const auto& prof = app.config().current_profile();
     char b_pomo[16], b_tasks[16], b_dl[16], b_bonsai[16], b_stats[16];
@@ -158,41 +214,50 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
     app.nearest_deadline(dleft);
     if (dleft >= 0) std::snprintf(b_dl, sizeof(b_dl), "%dd", dleft);
     else            std::snprintf(b_dl, sizeof(b_dl), "%zu", app.deadlines().size());
-    std::snprintf(b_bonsai, sizeof(b_bonsai), "Nv.%d·%d/12",
-                  app.bonsai_stage() + 1, app.unlocked_badges_count());
+    if (app.stats().bonsai_completed_trees > 0) {
+        std::snprintf(b_bonsai, sizeof(b_bonsai), "Nv.%d·x%d",
+                      app.bonsai_stage() + 1, app.stats().bonsai_completed_trees);
+    } else {
+        std::snprintf(b_bonsai, sizeof(b_bonsai), "Nv.%d", app.bonsai_stage() + 1);
+    }
     std::snprintf(b_stats, sizeof(b_stats), "R:%dd", app.effective_streak_days());
 
     struct MenuRow { const char* label; const char* badge; };
-    MenuRow rows[AppController::MENU_ITEM_COUNT] = {
-        {"Arranque rápido 5 min", "5m!"},
-        {"Tareas de hoy",         b_tasks},
-        {"Fin de jornada",        "Zzz"},
-        {"Modo Flowtime (libre)", "00+"},
-        {"Exámenes y entregas",   b_dl},
-        {"Mi Bonsái y medallas",  b_bonsai},
-        {"Ajustar Pomodoro",      b_pomo},
-        {"Estadísticas y racha",  b_stats},
-        {"Portal Web Wi-Fi",      "QR"}
+    MenuRow primary_rows[6] = {
+        {"Pomodoro",       b_pomo},
+        {"Warmup 5m",      "5m!"},
+        {"Flowtime",       "00+"},
+        {"Tareas",         b_tasks},
+        {"Fin de jornada", "Zzz"},
+        {"Más opciones >", "5"}
     };
+    MenuRow secondary_rows[5] = {
+        {"Entregas",         b_dl},
+        {"Bonsái",           b_bonsai},
+        {"Estadísticas",     b_stats},
+        {"Ajustar Pomodoro", b_pomo},
+        {"Portal Web",       "QR"}
+    };
+    const MenuRow* rows = secondary ? secondary_rows : primary_rows;
 
     // 5 visible rows using full height (standard 1x/L/2x -> no bottom dock needed!)
     const int visible = 5;
     int start = 0;
     if (sel >= visible) start = sel - visible + 1;
+    int row_w = (count > visible) ? 232 : (W - 12);
 
     int y = 20;
-    for (int i = start; i < AppController::MENU_ITEM_COUNT && i < start + visible; ++i) {
+    for (int i = start; i < count && i < start + visible; ++i) {
         bool is_sel = (i == sel);
-        if (is_sel) c.fill_round_rect(6, y, 232, 18, 2, Canvas1Bit::BLACK);
-        else        c.draw_round_rect(6, y, 232, 18, 2, Canvas1Bit::BLACK);
+        draw_selectable_row(c, 6, y, row_w, 18, is_sel);
 
-        bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
-        c.draw_text(12, y + 3, rows[i].label, FontStyle::UI, fg);
-        c.draw_text_right(232, y + 3, rows[i].badge, FontStyle::UI, fg);
+        FontStyle rstyle = is_sel ? FontStyle::UI_BOLD : FontStyle::UI;
+        c.draw_text(14, y + 1, rows[i].label, rstyle, Canvas1Bit::BLACK);
+        c.draw_text_right(6 + row_w - 6, y + 1, rows[i].badge, rstyle, Canvas1Bit::BLACK);
         y += 20;
     }
 
-    draw_scrollbar(c, 242, 20, 98, AppController::MENU_ITEM_COUNT, visible, start);
+    draw_scrollbar(c, 242, 20, 98, count, visible, start);
 }
 
 void draw_posture_card(Canvas1Bit& c, int y, int h, int tip_idx) {
@@ -204,10 +269,13 @@ void draw_posture_card(Canvas1Bit& c, int y, int h, int tip_idx) {
         {"BAJA HOMBROS",     "Aléjalos de las orejas. Suelta la mandíbula."}
     };
     const auto& tip = TIPS[tip_idx & 3];
-    c.fill_round_rect(108, y, 136, h, 2, Canvas1Bit::BLACK);
-    c.draw_text(114, y + 3, tip.title, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-    c.draw_hline(114, y + 15, 124, Canvas1Bit::WHITE);
-    c.draw_text_wrapped(114, y + 18, 124, 3, 12, tip.body, FontStyle::UI, false, Canvas1Bit::WHITE);
+    // White card with double black border: far sharper & lower ghosting on 2.13" e-Paper than inverted fill
+    c.fill_round_rect(108, y, 136, h, 2, Canvas1Bit::WHITE);
+    c.draw_round_rect(108, y, 136, h, 2, Canvas1Bit::BLACK);
+    c.draw_round_rect(109, y + 1, 134, h - 2, 1, Canvas1Bit::BLACK);
+    c.draw_text(114, y + 2, tip.title, FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    c.draw_hline(114, y + 15, 124, Canvas1Bit::BLACK);
+    c.draw_text_wrapped(114, y + 17, 124, 3, 12, tip.body, FontStyle::UI, false, Canvas1Bit::BLACK);
 }
 
 void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
@@ -222,10 +290,14 @@ void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
                       paused ? "EN PAUSA" : "ENFOQUE",
                       st.current_cycle, prof.cycles_before_long);
     }
-    char prof_tag[20];
-    if (st.is_warmup) std::snprintf(prof_tag, sizeof(prof_tag), "Sin excusas");
-    else              std::snprintf(prof_tag, sizeof(prof_tag), "%s %d/%d",
-                                    prof.name.c_str(), prof.focus_min, prof.short_break_min);
+    char prof_tag[28];
+    if (st.is_warmup) {
+        std::snprintf(prof_tag, sizeof(prof_tag), "Sin excusas");
+    } else {
+        std::string pname = Canvas1Bit::utf8_truncate_chars(prof.name, 10);
+        std::snprintf(prof_tag, sizeof(prof_tag), "%s %d/%d",
+                      pname.c_str(), prof.focus_min, prof.short_break_min);
+    }
     draw_top_bar(c, hdr, prof_tag, app.last_sensors(), !paused);
 
     int rem_min = (st.remaining_seconds + 59) / 60;
@@ -238,7 +310,7 @@ void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
 
     if (paused) {
         c.fill_round_rect(18, 72, 68, 15, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(52, 73, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text_centered(52, 71, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {
         c.draw_text_centered(52, 72, "minutos", FontStyle::UI, Canvas1Bit::BLACK);
         int total_c = st.is_warmup ? 1 : std::min(8, std::max(1, prof.cycles_before_long));
@@ -268,18 +340,23 @@ void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
         c.draw_text(114, 43, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
         const TaskItem* task = app.active_task();
         if (task) {
-            if (task->title.size() <= 30) {
-                c.draw_text_wrapped(114, 57, 124, 2, 16, task->title, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
+            std::string pstr = format_task_progress(*task);
+            if (!pstr.empty()) {
+                c.draw_text_right(238, 43, pstr, FontStyle::UI, Canvas1Bit::BLACK);
+            }
+            std::string lbl = format_task_label(*task);
+            if (c.measure_text_width(lbl, FontStyle::QUOTE) <= 215) {
+                c.draw_text_wrapped(114, 57, 124, 2, 16, lbl, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
             } else {
-                c.draw_text_wrapped(114, 57, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+                c.draw_text_wrapped(114, 57, 124, 3, 13, lbl, FontStyle::UI, false, Canvas1Bit::BLACK);
             }
         } else {
             c.draw_text(114, 60, "Sesión libre", FontStyle::QUOTE, Canvas1Bit::BLACK);
         }
     }
 
-    if (paused) draw_special_dock(c, "Cambiar perfil", "Reanudar");
-    else        draw_special_dock(c, "Pausar",         "Tarea hecha");
+    if (paused) draw_special_dock(c, "", "Reanudar");
+    else        draw_special_dock(c, "Pausar", "Tarea hecha");
 }
 
 void render_confirm_abandon(const AppController& app, Canvas1Bit& c) {
@@ -301,7 +378,7 @@ void render_confirm_abandon(const AppController& app, Canvas1Bit& c) {
     c.draw_round_rect(26, 77, W - 52, 18, 2, Canvas1Bit::BLACK);
     c.draw_text_centered(W / 2, 80, ab_buf, FontStyle::UI, Canvas1Bit::BLACK);
 
-    draw_special_dock(c, "Seguir estudiando", "Rendirme");
+    draw_special_dock(c, "Seguir", "Rendirme");
 }
 
 void render_warmup_done(const AppController& app, Canvas1Bit& c) {
@@ -315,7 +392,7 @@ void render_warmup_done(const AppController& app, Canvas1Bit& c) {
     char cta[44];
     std::snprintf(cta, sizeof(cta), "Seguir +%d min (bloque completo)", ext_min);
     c.fill_round_rect(18, 64, W - 36, 24, 2, Canvas1Bit::BLACK);
-    c.draw_text_centered(W / 2, 70, cta, FontStyle::UI, Canvas1Bit::WHITE);
+    c.draw_text_centered(W / 2, 68, cta, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
 
     char l_lbl[16];
     std::snprintf(l_lbl, sizeof(l_lbl), "Seguir +%dm", ext_min);
@@ -342,17 +419,17 @@ void render_flowtime(const AppController& app, Canvas1Bit& c, bool paused) {
 
     if (paused) {
         c.fill_round_rect(18, 72, 68, 15, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(52, 73, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text_centered(52, 71, "|| PAUSA", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {
         c.draw_text_centered(52, 71, "min enfocado", FontStyle::UI, Canvas1Bit::BLACK);
         c.draw_round_rect(14, 85, 76, 14, 2, Canvas1Bit::BLACK);
         c.draw_text_centered(52, 86, "Sin límite", FontStyle::UI, Canvas1Bit::BLACK);
     }
 
-    c.fill_round_rect(108, 20, 136, 16, 2, Canvas1Bit::BLACK);
+    draw_selectable_card(c, 108, 20, 136, 16, true);
     char sug_buf[32];
-    std::snprintf(sug_buf, sizeof(sug_buf), "Descanso (1/5): %d min", sug_break);
-    c.draw_text_centered(176, 22, sug_buf, FontStyle::UI, Canvas1Bit::WHITE);
+    std::snprintf(sug_buf, sizeof(sug_buf), "Desc. (1/5): %dm", sug_break);
+    c.draw_text_centered(178, 20, sug_buf, FontStyle::UI_BOLD, Canvas1Bit::BLACK);
 
     if (st.posture_alert_active && !paused) {
         draw_posture_card(c, 41, 58, st.posture_tip_idx);
@@ -361,10 +438,15 @@ void render_flowtime(const AppController& app, Canvas1Bit& c, bool paused) {
         c.draw_text(114, 45, "TAREA ACTUAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
         const TaskItem* task = app.active_task();
         if (task) {
-            if (task->title.size() <= 30) {
-                c.draw_text_wrapped(114, 59, 124, 2, 16, task->title, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
+            std::string pstr = format_task_progress(*task);
+            if (!pstr.empty()) {
+                c.draw_text_right(238, 45, pstr, FontStyle::UI, Canvas1Bit::BLACK);
+            }
+            std::string lbl = format_task_label(*task);
+            if (c.measure_text_width(lbl, FontStyle::QUOTE) <= 215) {
+                c.draw_text_wrapped(114, 59, 124, 2, 16, lbl, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
             } else {
-                c.draw_text_wrapped(114, 59, 124, 3, 13, task->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+                c.draw_text_wrapped(114, 59, 124, 3, 13, lbl, FontStyle::UI, false, Canvas1Bit::BLACK);
             }
         } else {
             c.draw_text(114, 62, "Flujo libre", FontStyle::QUOTE, Canvas1Bit::BLACK);
@@ -388,190 +470,116 @@ void render_break(const AppController& app, Canvas1Bit& c) {
     draw_top_bar(c, hdr, right_hdr, app.last_sensors(), false);
 
     std::string badge = st.just_completed_block ? "¡COMPLETADO!" : "RESPIRA";
-    c.fill_round_rect(6, 21, 86, 16, 2, Canvas1Bit::BLACK);
-    c.draw_text_centered(49, 23, badge, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+    c.fill_round_rect(4, 21, 92, 16, 2, Canvas1Bit::BLACK);
+    c.draw_text_centered(50, 21, badge, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
 
     char num_buf[8];
     std::snprintf(num_buf, sizeof(num_buf), "%02d", rem_min);
-    c.draw_big_string_centered(49, 43, num_buf, 16, 28, 4, 4, Canvas1Bit::BLACK);
-    c.draw_text_centered(49, 73, "min descanso", FontStyle::UI, Canvas1Bit::BLACK);
+    c.draw_big_string_centered(50, 43, num_buf, 16, 28, 4, 4, Canvas1Bit::BLACK);
+    c.draw_text_centered(50, 72, "min descanso", FontStyle::UI, Canvas1Bit::BLACK);
 
     float elapsed_ratio = 0.0f;
     if (st.total_block_seconds > 0) {
         elapsed_ratio = 1.0f - (static_cast<float>(st.remaining_seconds) /
                                 static_cast<float>(st.total_block_seconds));
     }
-    c.draw_progress_bar(6, 88, 86, 10, elapsed_ratio, Canvas1Bit::BLACK);
+    c.draw_progress_bar(4, 88, 92, 10, elapsed_ratio, Canvas1Bit::BLACK);
 
-    draw_dotted_vline(c, 98, 20, 80, 3);
+    draw_dotted_vline(c, 99, 20, 80, 3);
 
     const auto& q = app.active_quote();
     std::string quoted = "“" + q.text + "”";
-    if (st.break_reward_available) {
-        c.fill_round_rect(104, 21, 140, 22, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(174, 26, "RETO + CAJA LISTOS", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-        c.draw_text_wrapped(104, 47, 140, 3, 14, quoted, FontStyle::UI, false, Canvas1Bit::BLACK);
-        draw_special_dock(c, "Saltar", "Reto + Caja");
-    } else {
-        int lines = c.draw_text_wrapped(104, 21, 140, 4, 15, quoted, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
-        if (!q.author.empty()) {
-            int ay = std::min(88, 21 + lines * 15 + 2);
-            c.draw_text_right(244, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
-        }
-        draw_special_dock(c, "Mi Bonsái", "Seguir ya");
+    int lines = c.draw_text_wrapped(104, 21, 140, 4, 15, quoted, FontStyle::QUOTE, false, Canvas1Bit::BLACK);
+    if (!q.author.empty()) {
+        int ay = std::min(88, 21 + lines * 15 + 2);
+        c.draw_text_right(244, ay, "— " + q.author, FontStyle::UI, Canvas1Bit::BLACK);
     }
+    draw_special_dock(c, "Pausa Zen", "Saltar");
 }
 
-void render_break_challenge(const AppController& app, Canvas1Bit& c) {
+void render_zen_break(const AppController& app, Canvas1Bit& c) {
+    struct ZenStep { const char* title; const char* body; };
+    static const ZenStep STEPS[3] = {
+        {"Respiración 4-4-4",  "Inhala 4 s, mantén 4 s y exhala despacio 4 s."},
+        {"Vista 20-20-20",     "Mira un punto lejano (6 m) durante 20 segundos."},
+        {"Cuello y mandíbula", "Baja hombros, despega dientes y relaja la cara."}
+    };
+
     const auto& st = app.state();
-    ChallengeQuestion q = app.current_challenge_question();
+    int step = st.zen_step;
+    if (step < 0) step = 0;
+    if (step > 2) step = 2;
 
-    char hdr[28], right_hdr[20];
-    std::snprintf(hdr, sizeof(hdr), "RETO EXPRESS %d/3", st.challenge_round + 1);
-    std::snprintf(right_hdr, sizeof(right_hdr), "Bien: %d/%d", st.challenge_score, st.challenge_round);
-    draw_top_bar(c, hdr, right_hdr, app.last_sensors(), true);
+    char step_hdr[12];
+    std::snprintf(step_hdr, sizeof(step_hdr), "%d/3", step + 1);
+    draw_top_bar(c, "PAUSA ZEN", step_hdr, app.last_sensors(), false);
 
-    c.draw_text_centered(W / 2, 21, q.category, FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    // Calm white card with thin rounded frame
+    c.draw_round_rect(12, 22, W - 24, 64, 3, Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 30, STEPS[step].title, FontStyle::QUOTE, Canvas1Bit::BLACK);
+    c.draw_hline(34, 49, W - 68, Canvas1Bit::BLACK);
+    c.draw_text_wrapped(22, 54, W - 44, 2, 13, STEPS[step].body, FontStyle::UI, true, Canvas1Bit::BLACK);
 
-    // Question card
-    c.draw_round_rect(12, 36, W - 24, 34, 3, Canvas1Bit::BLACK);
-    c.draw_text_centered(W / 2, 46, q.prompt, FontStyle::QUOTE, Canvas1Bit::BLACK);
-
-    // 3 crisp answer pills (standard 1x move / L confirm / 2x exit -> no dock needed!)
-    const int pill_w = 72;
-    const int pill_h = 30;
-    const int start_x = 10;
-    const int gap = 7;
-    const int py = 80;
+    // 3 progress dots
+    const int dx0 = W / 2 - 14;
     for (int i = 0; i < 3; ++i) {
-        int px = start_x + i * (pill_w + gap);
-        bool sel = (st.challenge_selected == i);
-        if (sel) c.fill_round_rect(px, py, pill_w, pill_h, 3, Canvas1Bit::BLACK);
-        else     c.draw_round_rect(px, py, pill_w, pill_h, 3, Canvas1Bit::BLACK);
-        c.draw_text_centered(px + pill_w / 2, py + 8, q.options[i], FontStyle::QUOTE,
-                             sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK);
+        int dx = dx0 + i * 11;
+        if (i <= step) c.fill_round_rect(dx, 92, 6, 6, 2, Canvas1Bit::BLACK);
+        else           c.draw_round_rect(dx, 92, 6, 6, 2, Canvas1Bit::BLACK);
     }
-}
 
-void render_reward_crate(const AppController& app, Canvas1Bit& c) {
-    const auto& st = app.state();
-    char right_hdr[20];
-    std::snprintf(right_hdr, sizeof(right_hdr), "%d/12 medallas", app.unlocked_badges_count());
-
-    if (!st.crate_opened) {
-        draw_top_bar(c, "CAJA SORPRESA", right_hdr, app.last_sensors(), true);
-
-        // Left: 48x48 pixel-art Mystery Crate
-        c.draw_round_rect(12, 24, 64, 64, 3, Canvas1Bit::BLACK);
-        PixelArt::draw_mystery_crate(c, 20, 32, 3, Canvas1Bit::BLACK);
-
-        // Right: Challenge summary + CTA
-        char score_buf[36];
-        std::snprintf(score_buf, sizeof(score_buf), "Reto: %d/3 · +%d XP",
-                      st.challenge_score, st.challenge_last_xp);
-        c.draw_text(86, 26, "¡BIEN HECHO!", FontStyle::QUOTE, Canvas1Bit::BLACK);
-        c.draw_text(86, 46, score_buf, FontStyle::UI, Canvas1Bit::BLACK);
-
-        c.fill_round_rect(86, 65, 154, 23, 3, Canvas1Bit::BLACK);
-        c.draw_text_centered(163, 71, "Pulsa L · Abrir caja", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-
-        c.draw_text_centered(W / 2, 102, "Tu Bonsái ha ganado experiencia", FontStyle::UI, Canvas1Bit::BLACK);
-    } else {
-        const BadgeInfo& b = AppController::badge_info(st.crate_badge_idx);
-        draw_top_bar(c, "¡RECOMPENSA!", right_hdr, app.last_sensors(), true);
-
-        // Left: 36x36 pixel-art badge in double frame
-        c.draw_round_rect(12, 24, 60, 60, 3, Canvas1Bit::BLACK);
-        c.draw_round_rect(15, 27, 54, 54, 2, Canvas1Bit::BLACK);
-        PixelArt::draw_badge(c, 24, 36, st.crate_badge_idx, 3, Canvas1Bit::BLACK);
-
-        // Right: rarity pill, badge name, new/bonus, bonsai xp
-        c.fill_round_rect(82, 24, 58, 16, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(111, 25, b.rarity, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-        c.draw_text(146, 25, st.crate_badge_is_new ? "¡NUEVA!" : "+10 XP extra",
-                    FontStyle::UI_BOLD, Canvas1Bit::BLACK);
-
-        c.draw_text(82, 45, b.name, FontStyle::QUOTE, Canvas1Bit::BLACK);
-
-        char xp_buf[36];
-        std::snprintf(xp_buf, sizeof(xp_buf), "Bonsái: %s (%d XP)",
-                      app.bonsai_stage_name(), app.stats().bonsai_xp);
-        c.draw_text(82, 67, xp_buf, FontStyle::UI, Canvas1Bit::BLACK);
-
-        draw_special_dock(c, "Mi Bonsái", "Seguir descanso");
-    }
+    draw_special_dock(c, "Siguiente", step == 2 ? "Volver" : "Siguiente");
 }
 
 void render_bonsai_view(const AppController& app, Canvas1Bit& c) {
-    const auto& st = app.state();
     const auto& stats = app.stats();
-    char right_hdr[20];
-    std::snprintf(right_hdr, sizeof(right_hdr), "%d/12 medallas", app.unlocked_badges_count());
-
-    if (!st.bonsai_show_collection) {
-        draw_top_bar(c, "MI BONSÁI", right_hdr, app.last_sensors(), false);
-
-        // Left: 48x48 pixel-art Bonsai + 3 vitality hearts below
-        c.draw_round_rect(10, 21, 64, 62, 3, Canvas1Bit::BLACK);
-        PixelArt::draw_bonsai_stage(c, 18, 28, app.bonsai_stage(), 2, Canvas1Bit::BLACK);
-
-        int hx = 28;
-        for (int i = 0; i < 3; ++i) {
-            PixelArt::draw_heart(c, hx + i * 11, 88, i < stats.bonsai_vitality, Canvas1Bit::BLACK);
-        }
-
-        // Right: stage name, XP bar, stats, anti-distraction reminder
-        int floor_xp = 0, next_xp = 50;
-        app.bonsai_stage_bounds(floor_xp, next_xp);
-        char lvl_buf[32];
-        std::snprintf(lvl_buf, sizeof(lvl_buf), "Nv.%d · %s",
-                      app.bonsai_stage() + 1, app.bonsai_stage_name());
-        c.draw_text(84, 22, lvl_buf, FontStyle::QUOTE, Canvas1Bit::BLACK);
-
-        float ratio = 1.0f;
-        char xp_buf[32];
-        if (app.bonsai_stage() < 4 && next_xp > floor_xp) {
-            ratio = static_cast<float>(stats.bonsai_xp - floor_xp) /
-                    static_cast<float>(next_xp - floor_xp);
-            std::snprintf(xp_buf, sizeof(xp_buf), "%d / %d XP", stats.bonsai_xp, next_xp);
-        } else {
-            std::snprintf(xp_buf, sizeof(xp_buf), "%d XP · MÁX", stats.bonsai_xp);
-        }
-        c.draw_progress_bar(84, 42, 156, 11, ratio, Canvas1Bit::BLACK);
-        c.draw_text(84, 56, xp_buf, FontStyle::UI, Canvas1Bit::BLACK);
-
-        char ch_buf[36];
-        std::snprintf(ch_buf, sizeof(ch_buf), "Retos: %d · Cajas: %d",
-                      stats.challenges_won, stats.crates_opened);
-        c.draw_text(84, 71, ch_buf, FontStyle::UI, Canvas1Bit::BLACK);
-        c.draw_text(84, 85, "Reto + Caja al acabar bloque", FontStyle::UI, Canvas1Bit::BLACK);
-
-        draw_special_dock(c, "Ver medallas", "");
+    char title_hdr[28];
+    if (stats.bonsai_completed_trees > 0) {
+        std::snprintf(title_hdr, sizeof(title_hdr), "MI BONSÁI x%d", stats.bonsai_completed_trees);
     } else {
-        draw_top_bar(c, "COLECCIÓN", right_hdr, app.last_sensors(), false);
+        std::snprintf(title_hdr, sizeof(title_hdr), "MI BONSÁI");
+    }
+    char right_hdr[16];
+    std::snprintf(right_hdr, sizeof(right_hdr), "Nv.%d/5", app.bonsai_stage() + 1);
+    draw_top_bar(c, title_hdr, right_hdr, app.last_sensors(), false);
 
-        // 4 x 3 grid of 12 pixel-art badges
-        const int cell_w = 59;
-        const int cell_h = 26;
-        const int start_x = 4;
-        const int start_y = 20;
-        for (int i = 0; i < AppController::BADGE_COUNT; ++i) {
-            int col = i % 4;
-            int row = i / 4;
-            int cx = start_x + col * (cell_w + 2);
-            int cy = start_y + row * (cell_h + 2);
-            bool owned = (stats.badges_mask & (1u << i)) != 0;
-            c.draw_round_rect(cx, cy, cell_w, cell_h, 2, Canvas1Bit::BLACK);
-            if (owned) {
-                PixelArt::draw_badge(c, cx + 3, cy + 7, i, 1, Canvas1Bit::BLACK);
-                c.draw_text(cx + 17, cy + 7, AppController::badge_info(i).name, FontStyle::UI, Canvas1Bit::BLACK);
-            } else {
-                PixelArt::draw_badge_locked(c, cx + 3, cy + 7, 1, Canvas1Bit::BLACK);
-                c.draw_text(cx + 19, cy + 7, "???", FontStyle::UI, Canvas1Bit::BLACK);
-            }
-        }
+    // Left: 48x48 pixel-art Bonsai + 3 vitality hearts below
+    c.draw_round_rect(10, 21, 64, 62, 3, Canvas1Bit::BLACK);
+    PixelArt::draw_bonsai_stage(c, 18, 28, app.bonsai_stage(), 2, Canvas1Bit::BLACK);
 
-        draw_special_dock(c, "Ver Bonsái", "");
+    int hx = 28;
+    for (int i = 0; i < 3; ++i) {
+        PixelArt::draw_heart(c, hx + i * 11, 88, i < stats.bonsai_vitality, Canvas1Bit::BLACK);
+    }
+
+    // Right: stage name, XP bar, species, study stats (100% passive companion)
+    int floor_xp = 0, next_xp = 50;
+    app.bonsai_stage_bounds(floor_xp, next_xp);
+    c.draw_text(84, 21, app.bonsai_stage_name(), FontStyle::QUOTE, Canvas1Bit::BLACK);
+
+    float ratio = 1.0f;
+    char xp_buf[32];
+    if (app.bonsai_stage() < 4 && next_xp > floor_xp) {
+        ratio = static_cast<float>(stats.bonsai_xp - floor_xp) /
+                static_cast<float>(next_xp - floor_xp);
+        std::snprintf(xp_buf, sizeof(xp_buf), "%d / %d XP", stats.bonsai_xp, next_xp);
+    } else {
+        std::snprintf(xp_buf, sizeof(xp_buf), "%d XP · MÁX", stats.bonsai_xp);
+    }
+    c.draw_progress_bar(84, 41, 156, 11, ratio, Canvas1Bit::BLACK);
+    c.draw_text(84, 55, xp_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    char sp_buf[32];
+    std::snprintf(sp_buf, sizeof(sp_buf), "Especie: %s", bonsai_species_name(stats.bonsai_species));
+    c.draw_text(84, 70, sp_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    char st_buf[36];
+    std::snprintf(st_buf, sizeof(st_buf), "Sesiones: %d · Racha: %dd",
+                  stats.total_sessions, app.effective_streak_days());
+    c.draw_text(84, 84, st_buf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    if (stats.bonsai_xp >= 700) {
+        draw_special_dock(c, "", "Nuevo Bonsái");
     }
 }
 
@@ -584,13 +592,13 @@ void render_tasks(const AppController& app, Canvas1Bit& c) {
     std::snprintf(cnt, sizeof(cnt), "%d/%zu hechas", done_cnt, tasks.size());
     draw_top_bar(c, "TAREAS DE HOY", cnt, app.last_sensors(), false);
 
-    // Standard 1x/L/2x -> full height (5 visible tasks!)
+    // 4 visible rows + bottom dock ("L: Marcar hecha")
     if (tasks.empty()) {
         c.draw_text_centered(W / 2, 48, "Sin tareas todavía", FontStyle::QUOTE, Canvas1Bit::BLACK);
         c.draw_text_centered(W / 2, 70, "Añádelas desde el Portal Web Local", FontStyle::UI, Canvas1Bit::BLACK);
     } else {
         int sel = app.state().selected_task_idx;
-        const int visible = 5;
+        const int visible = 4;
         int start = 0;
         if (sel >= visible) start = sel - visible + 1;
         bool has_scroll = static_cast<int>(tasks.size()) > visible;
@@ -600,19 +608,20 @@ void render_tasks(const AppController& app, Canvas1Bit& c) {
         for (int i = start; i < static_cast<int>(tasks.size()) && i < start + visible; ++i) {
             const auto& t = tasks[i];
             bool is_sel = (i == sel);
-            if (is_sel) c.fill_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
-            else        c.draw_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
-            bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
-            c.draw_checkbox(11, y + 4, t.done, fg);
-            c.draw_text_wrapped(26, y + 3, row_w - 44, 1, 11, t.title, FontStyle::UI, false, fg);
-            if (t.completed_pomodoros > 0) {
-                char pbuf[8];
-                std::snprintf(pbuf, sizeof(pbuf), "%dp", t.completed_pomodoros);
-                c.draw_text_right(6 + row_w - 6, y + 3, pbuf, FontStyle::UI, fg);
+            draw_selectable_row(c, 6, y, row_w, 18, is_sel);
+            FontStyle rstyle = is_sel ? FontStyle::UI_BOLD : FontStyle::UI;
+            c.draw_checkbox(13, y + 4, t.done, Canvas1Bit::BLACK);
+            std::string pstr = format_task_progress(t);
+            int p_w = pstr.empty() ? 0 : c.measure_text_width(pstr, rstyle);
+            int task_max_w = std::max(40, !pstr.empty() ? (row_w - 33 - p_w) : (row_w - 27));
+            c.draw_text_wrapped(27, y + 1, task_max_w, 1, 11, format_task_label(t), rstyle, false, Canvas1Bit::BLACK);
+            if (!pstr.empty()) {
+                c.draw_text_right(6 + row_w - 6, y + 1, pstr, rstyle, Canvas1Bit::BLACK);
             }
             y += 20;
         }
-        draw_scrollbar(c, 242, 20, 98, static_cast<int>(tasks.size()), visible, start);
+        draw_scrollbar(c, 242, 20, 78, static_cast<int>(tasks.size()), visible, start);
+        draw_special_dock(c, "", "Marcar hecha");
     }
 }
 
@@ -627,50 +636,56 @@ void render_pomodoro_edit(const AppController& app, Canvas1Bit& c) {
 
     // Standard 1x (+value) / L (next/start) / 2x (exit) -> full height for spacious cards!
     bool prof_sel = (sel == 4);
-    if (prof_sel) c.fill_round_rect(6, 21, W - 12, 18, 2, Canvas1Bit::BLACK);
-    else          c.draw_round_rect(6, 21, W - 12, 18, 2, Canvas1Bit::BLACK);
-    char prof_line[48];
+    draw_selectable_row(c, 6, 21, W - 12, 18, prof_sel);
+    char prof_line[56];
+    std::string pname = Canvas1Bit::utf8_truncate_chars(p.name, 16);
     std::snprintf(prof_line, sizeof(prof_line), "%sPerfil: %s (%d/%zu)%s",
                   prof_sel ? "> " : "",
-                  p.name.c_str(),
+                  pname.c_str(),
                   app.config().active_profile_idx + 1,
                   app.config().profiles.size(),
                   prof_sel ? " <" : "");
-    c.draw_text_centered(W / 2, 24, prof_line, FontStyle::UI,
-                         prof_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK);
+    c.draw_text_centered(W / 2, 22, prof_line,
+                         prof_sel ? FontStyle::UI_BOLD : FontStyle::UI, Canvas1Bit::BLACK);
 
     struct CardSpec { const char* title; int val; const char* unit; };
     CardSpec cards[4] = {
-        {"ENFOQUE", p.focus_min,          "min"},
-        {"CORTO",   p.short_break_min,    "min"},
-        {"LARGO",   p.long_break_min,     "min"},
-        {"CICLOS",  p.cycles_before_long, "bloq."}
+        {"FOCO",   p.focus_min,          "min"},
+        {"CORTO",  p.short_break_min,    "min"},
+        {"LARGO",  p.long_break_min,     "min"},
+        {"CICLOS", p.cycles_before_long, "bloq."}
     };
 
     for (int i = 0; i < 4; ++i) {
         int cx = 6 + i * 60;
         int cw = 56;
         bool is_sel = (sel == i);
-        if (is_sel) c.fill_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
-        else        c.draw_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
-
-        bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
-        c.draw_text_centered(cx + cw / 2, 50, cards[i].title, FontStyle::UI, fg);
+        if (is_sel) {
+            // Paper-first selected card: double black border + 14px black header strip + black digits
+            c.fill_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::WHITE);
+            c.draw_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
+            c.draw_round_rect(cx + 1, 45, cw - 2, 70, 1, Canvas1Bit::BLACK);
+            c.fill_rect(cx, 44, cw, 14, Canvas1Bit::BLACK);
+            c.draw_text_centered(cx + cw / 2, 43, cards[i].title, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        } else {
+            c.draw_round_rect(cx, 44, cw, 72, 2, Canvas1Bit::BLACK);
+            c.draw_text_centered(cx + cw / 2, 46, cards[i].title, FontStyle::UI, Canvas1Bit::BLACK);
+        }
 
         char vbuf[12];
         std::snprintf(vbuf, sizeof(vbuf), "%d", cards[i].val);
         if (cards[i].val >= 100) {
-            c.draw_big_string_centered(cx + cw / 2, 68, vbuf, 11, 22, 3, 2, fg);
+            c.draw_big_string_centered(cx + cw / 2, 68, vbuf, 11, 22, 3, 2, Canvas1Bit::BLACK);
         } else {
-            c.draw_big_string_centered(cx + cw / 2, 66, vbuf, 13, 24, 3, 4, fg);
+            c.draw_big_string_centered(cx + cw / 2, 66, vbuf, 13, 24, 3, 4, Canvas1Bit::BLACK);
         }
-        c.draw_text_centered(cx + cw / 2, 98, cards[i].unit, FontStyle::UI, fg);
+        c.draw_text_centered(cx + cw / 2, 98, cards[i].unit, FontStyle::UI, Canvas1Bit::BLACK);
     }
 }
 
 void render_deadlines(const AppController& app, Canvas1Bit& c) {
     const auto& dls = app.deadlines();
-    draw_top_bar(c, "EXÁMENES Y ENTREGAS", "3x:Sync", app.last_sensors(), false);
+    draw_top_bar(c, "PRÓX. ENTREGAS", "3x:Sync", app.last_sensors(), false);
 
     // Standard 1x/L/2x -> full height (5 visible deadlines!)
     if (dls.empty()) {
@@ -688,9 +703,8 @@ void render_deadlines(const AppController& app, Canvas1Bit& c) {
         for (int i = start; i < static_cast<int>(dls.size()) && i < start + visible; ++i) {
             const auto& d = dls[i];
             bool is_sel = (i == sel);
-            if (is_sel) c.fill_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
-            else        c.draw_round_rect(6, y, row_w, 18, 2, Canvas1Bit::BLACK);
-            bool fg = is_sel ? Canvas1Bit::WHITE : Canvas1Bit::BLACK;
+            draw_selectable_row(c, 6, y, row_w, 18, is_sel);
+            FontStyle rstyle = is_sel ? FontStyle::UI_BOLD : FontStyle::UI;
 
             int diff = app.days_until(d.target_day_key);
             char badge[20];
@@ -699,8 +713,10 @@ void render_deadlines(const AppController& app, Canvas1Bit& c) {
             else if (diff == 1) std::snprintf(badge, sizeof(badge), "Mañana");
             else                std::snprintf(badge, sizeof(badge), "Faltan %dd", diff);
 
-            c.draw_text_wrapped(12, y + 3, row_w - 76, 1, 11, d.title, FontStyle::UI, false, fg);
-            c.draw_text_right(6 + row_w - 6, y + 3, badge, FontStyle::UI, fg);
+            int badge_w = c.measure_text_width(badge, rstyle);
+            int dl_max_w = std::max(40, row_w - 20 - badge_w);
+            c.draw_text_wrapped(14, y + 1, dl_max_w, 1, 11, d.title, rstyle, false, Canvas1Bit::BLACK);
+            c.draw_text_right(6 + row_w - 6, y + 1, badge, rstyle, Canvas1Bit::BLACK);
             y += 20;
         }
         draw_scrollbar(c, 242, 20, 98, static_cast<int>(dls.size()), visible, start);
@@ -712,30 +728,35 @@ void render_stats(const AppController& app, Canvas1Bit& c) {
     std::snprintf(streak, sizeof(streak), "Racha %dd", app.effective_streak_days());
     draw_top_bar(c, "ESTADÍSTICAS", streak, app.last_sensors(), false);
 
-    c.draw_round_rect(6, 20, 94, 29, 2, Canvas1Bit::BLACK);
-    c.draw_text(11, 22, "HOY", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    c.draw_round_rect(6, 20, 98, 29, 2, Canvas1Bit::BLACK);
+    c.draw_text(11, 21, "HOY", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
     if (app.today_abandoned() > 0) {
         char ab[12];
         std::snprintf(ab, sizeof(ab), "x%d", app.today_abandoned());
-        c.draw_text_right(95, 22, ab, FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text_right(99, 21, ab, FontStyle::UI, Canvas1Bit::BLACK);
     }
     char today_buf[24];
     std::snprintf(today_buf, sizeof(today_buf), "%d (%d min)", app.today_sessions(), app.today_minutes());
-    c.draw_text(11, 35, today_buf, FontStyle::UI, Canvas1Bit::BLACK);
+    c.draw_text(11, 34, today_buf, FontStyle::UI, Canvas1Bit::BLACK);
 
-    c.draw_round_rect(6, 53, 94, 29, 2, Canvas1Bit::BLACK);
-    c.draw_text(11, 55, "TOTAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    c.draw_round_rect(6, 53, 98, 29, 2, Canvas1Bit::BLACK);
+    c.draw_text(11, 54, "TOTAL", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
     char tot_buf[24];
     float hrs = static_cast<float>(app.stats().total_minutes) / 60.0f;
     std::snprintf(tot_buf, sizeof(tot_buf), "%d (%.1f h)", app.stats().total_sessions, hrs);
-    c.draw_text(11, 68, tot_buf, FontStyle::UI, Canvas1Bit::BLACK);
+    c.draw_text(11, 67, tot_buf, FontStyle::UI, Canvas1Bit::BLACK);
 
+    const char* sname = (app.bonsai_stage() == 4) ? "Zen" :
+                        (app.bonsai_stage() == 3) ? "Flor." : app.bonsai_stage_name();
     char bbuf[28];
-    std::snprintf(bbuf, sizeof(bbuf), "%s · %d/12",
-                  app.bonsai_stage_name(), app.unlocked_badges_count());
-    c.fill_round_rect(6, 87, 94, 29, 2, Canvas1Bit::BLACK);
-    c.draw_text(11, 89, "MI BONSÁI", FontStyle::UI_BOLD, Canvas1Bit::WHITE);
-    c.draw_text(11, 102, bbuf, FontStyle::UI, Canvas1Bit::WHITE);
+    if (app.stats().bonsai_completed_trees > 0) {
+        std::snprintf(bbuf, sizeof(bbuf), "%s · x%d", sname, app.stats().bonsai_completed_trees);
+    } else {
+        std::snprintf(bbuf, sizeof(bbuf), "%s · %d XP", sname, app.stats().bonsai_xp);
+    }
+    draw_selectable_card(c, 6, 87, 98, 29, true);
+    c.draw_text(14, 88, "MI BONSÁI", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    c.draw_text(14, 101, bbuf, FontStyle::UI, Canvas1Bit::BLACK);
 
     int bars[7] = {0,0,0,0,0,0,0};
     int max_val = std::max(app.config().daily_goal_sessions, 4);
@@ -757,9 +778,12 @@ void render_stats(const AppController& app, Canvas1Bit& c) {
     int goal_h = (app.config().daily_goal_sessions * (chart_h - 6)) / max_val;
     int goal_y = chart_y + chart_h - goal_h;
     c.draw_dotted_hline(chart_x, goal_y, chart_w, 4, Canvas1Bit::BLACK);
-    char gbuf[8];
-    std::snprintf(gbuf, sizeof(gbuf), "%d", app.config().daily_goal_sessions);
-    c.draw_text_right(chart_x - 2, goal_y - 5, gbuf, FontStyle::UI, Canvas1Bit::BLACK);
+    char gbuf[16];
+    std::snprintf(gbuf, sizeof(gbuf), "Meta %d", app.config().daily_goal_sessions);
+    int gw = c.measure_text_width(gbuf, FontStyle::UI);
+    int gy = (goal_y >= chart_y + 12) ? (goal_y - 12) : (goal_y + 2);
+    c.fill_rect(242 - gw - 2, gy + 2, gw + 4, 10, Canvas1Bit::WHITE);
+    c.draw_text_right(242, gy, gbuf, FontStyle::UI, Canvas1Bit::BLACK);
 
     static const char* DAYS[7] = {"L","M","X","J","V","S","D"};
     for (int d = 0; d < 7; ++d) {
@@ -778,34 +802,59 @@ void render_stats(const AppController& app, Canvas1Bit& c) {
 }
 
 void render_web_config(const AppController& app, Canvas1Bit& c) {
-    draw_top_bar(c, "MODO WEB WI-FI", "", app.last_sensors(), true);
-    c.draw_wifi_icon(184, 4, Canvas1Bit::WHITE);
+    // Indent title to make room for Wi-Fi icon on the left (zero collision with battery %)
+    draw_top_bar(c, "    MODO WEB WI-FI", "", app.last_sensors(), true);
+    c.draw_wifi_icon(6, 4, Canvas1Bit::WHITE);
 
     const auto& net = app.network_info();
+    const auto& st = app.state();
     std::string url = net.url.empty() ? "http://focuspaper.local" : net.url;
+    const bool has_ap_pw = (net.ap_mode && !net.ap_password.empty());
+    const bool wifi_qr = has_ap_pw && st.web_qr_wifi_mode;
+    std::string qr_payload = wifi_qr
+        ? ("WIFI:T:WPA;S:" + net.ssid + ";P:" + net.ap_password + ";;")
+        : url;
 
-    // Full-height spacious layout (2x is always Exit -> no dock clutter!)
-    c.draw_round_rect(6, 22, 160, 92, 2, Canvas1Bit::BLACK);
-    c.draw_text(13, 28, "Escanea el QR o abre:", FontStyle::UI, Canvas1Bit::BLACK);
-    c.draw_text(13, 46, url, FontStyle::UI, Canvas1Bit::BLACK);
-    if (net.ap_mode && !net.ssid.empty()) {
-        c.draw_text(13, 66, "Red: " + net.ssid, FontStyle::UI, Canvas1Bit::BLACK);
-    } else if (!net.ip.empty() && url.find(net.ip) == std::string::npos) {
-        c.draw_text(13, 66, "IP: " + net.ip, FontStyle::UI, Canvas1Bit::BLACK);
-    } else {
-        c.draw_text(13, 66, "Portal local activo", FontStyle::UI, Canvas1Bit::BLACK);
-    }
+    // Left card (6..152) leaves generous white ISO >= 4-module QR quiet zone on the right
+    c.draw_round_rect(6, 20, 146, 96, 2, Canvas1Bit::BLACK);
     char tbuf[32];
-    std::snprintf(tbuf, sizeof(tbuf), "Auto-apagado: %d min", app.config().web_timeout_min);
-    c.draw_text(13, 92, tbuf, FontStyle::UI, Canvas1Bit::BLACK);
+    std::snprintf(tbuf, sizeof(tbuf), "Auto-apagado: %dm", app.config().web_timeout_min);
 
+    if (wifi_qr) {
+        c.draw_text(12, 22, "1. Conecta al Wi-Fi:", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+        std::string ssid_line = "Red: " + net.ssid;
+        c.draw_text_wrapped(12, 38, 134, 1, 12, ssid_line, FontStyle::UI, false, Canvas1Bit::BLACK);
+        c.draw_text_wrapped(12, 53, 134, 1, 12, "Clave: " + net.ap_password,
+                            FontStyle::UI_BOLD, false, Canvas1Bit::BLACK);
+        c.draw_text(12, 78, "1x: Ver QR Portal", FontStyle::UI, Canvas1Bit::BLACK);
+    } else {
+        c.draw_text(12, 22, net.ap_mode ? "2. Abre el Portal:" : "Escanea o abre:",
+                    FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+        int url_lines = c.draw_text_wrapped(12, 37, 134, 2, 12, url, FontStyle::UI, false, Canvas1Bit::BLACK);
+        int info_y = 37 + std::max(1, url_lines) * 12 + 3;
+        if (net.ap_mode) {
+            if (!net.ssid.empty()) {
+                c.draw_text_wrapped(12, info_y, 134, 1, 12, "Red: " + net.ssid,
+                                    FontStyle::UI, false, Canvas1Bit::BLACK);
+            }
+            if (has_ap_pw) {
+                c.draw_text(12, 80, "1x: Ver QR Wi-Fi", FontStyle::UI, Canvas1Bit::BLACK);
+            }
+        } else if (!net.ip.empty() && url.find(net.ip) == std::string::npos) {
+            c.draw_text_wrapped(12, info_y, 134, 1, 12, "IP: " + net.ip, FontStyle::UI, false, Canvas1Bit::BLACK);
+        } else {
+            c.draw_text(12, info_y, "Portal local activo", FontStyle::UI, Canvas1Bit::BLACK);
+        }
+    }
+    c.draw_text(12, 97, tbuf, FontStyle::UI, Canvas1Bit::BLACK);
+
+    // No tight dark border around QR: surrounding e-Paper white provides ISO >= 4-module quiet zone
     TinyQR::Matrix qr;
-    if (TinyQR::encode(url, qr)) {
+    if (TinyQR::encode(qr_payload, qr)) {
         const int scale = 2;
         const int qpix = qr.size * scale;
-        const int qx = 175 + std::max(0, (68 - qpix) / 2);
-        const int qy = 22 + std::max(0, (92 - qpix) / 2);
-        c.draw_round_rect(qx - 5, qy - 5, qpix + 10, qpix + 10, 2, Canvas1Bit::BLACK);
+        const int qx = 156 + std::max(0, (90 - qpix) / 2);
+        const int qy = 20 + std::max(0, (96 - qpix) / 2);
         for (int y = 0; y < qr.size; ++y) {
             for (int x = 0; x < qr.size; ++x) {
                 if (qr.get(x, y)) {
@@ -813,6 +862,10 @@ void render_web_config(const AppController& app, Canvas1Bit& c) {
                 }
             }
         }
+    } else {
+        c.draw_round_rect(162, 34, 78, 68, 2, Canvas1Bit::BLACK);
+        c.draw_text_centered(201, 52, "QR no", FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+        c.draw_text_centered(201, 66, "disponible", FontStyle::UI, Canvas1Bit::BLACK);
     }
 }
 
@@ -847,25 +900,28 @@ void render_hibernate(const AppController& app, Canvas1Bit& c) {
     int dleft = -1;
     const DeadlineItem* dl = app.nearest_deadline(dleft);
     if (dl) {
-        char dl_buf[44];
-        std::string title = dl->title;
-        if (title.size() > 18) title = title.substr(0, 18);
+        char dl_buf[64];
+        std::string title = Canvas1Bit::utf8_truncate_chars(dl->title, 18);
         if (dleft == 0)      std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · ¡HOY!", title.c_str());
         else if (dleft == 1) std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · Mañana", title.c_str());
         else                 std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · %dd", title.c_str(), dleft);
-        c.draw_text(84, 46, dl_buf, FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text_wrapped(84, 43, 160, 1, 12, dl_buf, FontStyle::UI, false, Canvas1Bit::BLACK);
     } else {
         char b_buf[36];
-        std::snprintf(b_buf, sizeof(b_buf), "Bonsái: %s · %d/12",
-                      app.bonsai_stage_name(), app.unlocked_badges_count());
-        c.draw_text(84, 46, b_buf, FontStyle::UI, Canvas1Bit::BLACK);
+        std::snprintf(b_buf, sizeof(b_buf), "Bonsái: %s · %d XP",
+                      app.bonsai_stage_name(), app.stats().bonsai_xp);
+        c.draw_text(84, 43, b_buf, FontStyle::UI, Canvas1Bit::BLACK);
     }
 
-    const TaskItem* t = app.active_task();
-    if (t && !t->done) {
-        c.draw_text_wrapped(84, 63, 158, 2, 13, "Sig: " + t->title, FontStyle::UI, false, Canvas1Bit::BLACK);
+    const TaskItem* next_pending = nullptr;
+    for (const auto& item : app.tasks()) {
+        if (!item.done) { next_pending = &item; break; }
+    }
+    if (next_pending) {
+        std::string tomorrow_lbl = "Mañana: " + Canvas1Bit::utf8_truncate_chars(format_task_label(*next_pending), 44);
+        c.draw_text_wrapped(84, 59, 160, 2, 12, tomorrow_lbl, FontStyle::UI, false, Canvas1Bit::BLACK);
     } else {
-        c.draw_text(84, 65, "Sin tareas pendientes", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text(84, 60, "Sin tareas pendientes", FontStyle::UI, Canvas1Bit::BLACK);
     }
 
     c.draw_dotted_hline(8, 101, W - 16, 4, Canvas1Bit::BLACK);
@@ -873,11 +929,11 @@ void render_hibernate(const AppController& app, Canvas1Bit& c) {
     int bat_shown = sens.display_battery_pct();
     if (bat_shown <= 15 && !sens.usb_powered) {
         char low_buf[40];
-        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · Conecta USB-C", bat_shown);
+        std::snprintf(low_buf, sizeof(low_buf), "BATERÍA BAJA (%d%%) · USB-C", bat_shown);
         c.fill_round_rect(8, 104, W - 16, 16, 2, Canvas1Bit::BLACK);
-        c.draw_text_centered(W / 2, 106, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
+        c.draw_text_centered(W / 2, 104, low_buf, FontStyle::UI_BOLD, Canvas1Bit::WHITE);
     } else {
-        c.draw_text_centered(W / 2, 106, "Reposo total · Pulsa L para estudiar", FontStyle::UI, Canvas1Bit::BLACK);
+        c.draw_text_centered(W / 2, 104, "Reposo total · Pulsa L para estudiar", FontStyle::UI, Canvas1Bit::BLACK);
     }
 }
 
@@ -895,8 +951,7 @@ void render(const AppController& app, Canvas1Bit& canvas) {
         case ScreenMode::CONFIRM_ABANDON: render_confirm_abandon(app, canvas); break;
         case ScreenMode::WARMUP_DONE:     render_warmup_done(app, canvas); break;
         case ScreenMode::POMODORO_BREAK:  render_break(app, canvas); break;
-        case ScreenMode::BREAK_CHALLENGE: render_break_challenge(app, canvas); break;
-        case ScreenMode::REWARD_CRATE:    render_reward_crate(app, canvas); break;
+        case ScreenMode::ZEN_BREAK:       render_zen_break(app, canvas); break;
         case ScreenMode::BONSAI_VIEW:     render_bonsai_view(app, canvas); break;
         case ScreenMode::FLOWTIME_FOCUS:  render_flowtime(app, canvas, false); break;
         case ScreenMode::FLOWTIME_PAUSED: render_flowtime(app, canvas, true); break;

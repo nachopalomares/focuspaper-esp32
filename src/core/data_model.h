@@ -17,12 +17,15 @@ struct TaskItem {
     std::string title;
     bool done = false;
     int completed_pomodoros = 0;
+    std::string subject;          // Optional short subject tag (max 8 chars, e.g. "SO")
+    int target_pomodoros = 0;     // Optional target (0..20, 0 = unset)
 };
 
 struct DeadlineItem {
     uint32_t id = 0;
     std::string title;
     uint32_t target_day_key = 20261224; // YYYYMMDD
+    bool from_ics = false;
 };
 
 enum class QuoteTone : uint8_t {
@@ -65,6 +68,7 @@ struct AppConfig {
     bool nightly_sync_enabled = true;
     int nightly_sync_hour = 4;       // 04:00 AM
     std::string ical_url;            // webcal:// or https:// iCloud public calendar (.ics)
+    std::string ical_filter_keywords;// Optional CSV keywords to filter calendar events (max 200 chars)
 
     std::string wifi_ssid;
     std::string wifi_password;
@@ -87,9 +91,8 @@ struct AppStats {
     int total_abandoned = 0;
     int bonsai_xp = 0;
     int bonsai_vitality = 3;         // 0..3 hearts
-    uint32_t badges_mask = 0;        // 12-bit mask (bits 0..11)
-    int challenges_won = 0;
-    int crates_opened = 0;
+    int bonsai_completed_trees = 0;  // Finished seasonal trees (>= 700 XP cycles)
+    int bonsai_species = 0;          // 0=Pino, 1=Cerezo, 2=Arce
     std::vector<DailyRecord> history; // last 14 days
 };
 
@@ -99,9 +102,7 @@ enum class ScreenMode : uint8_t {
     POMODORO_FOCUS,
     POMODORO_PAUSED,
     POMODORO_BREAK,
-    BREAK_CHALLENGE,  // 3-round mental express challenge (break reward only)
-    REWARD_CRATE,     // Mystery box & pixel-art badge reveal (break reward only)
-    BONSAI_VIEW,      // Evolving Bonsai + 12-badge collection viewer
+    BONSAI_VIEW,      // Passive evolving Bonsai viewer
     CONFIRM_ABANDON,  // Anti-abandon friction screen ("¿Te rindes ya?")
     WARMUP_DONE,      // End of 5-min anti-procrastination warmup -> extend or Flowtime
     FLOWTIME_FOCUS,   // Count-up free focus mode -> proportional 1/5 break
@@ -111,7 +112,8 @@ enum class ScreenMode : uint8_t {
     DEADLINES,        // Scrollable exam/delivery countdowns
     STATS,
     WEB_CONFIG,
-    HIBERNATE         // End-of-day frozen summary + indefinite deep sleep (~20 uA)
+    HIBERNATE,        // End-of-day frozen summary + indefinite deep sleep (~20 uA)
+    ZEN_BREAK         // 3-step guided breathing/eyes/posture break reward
 };
 
 // Compact runtime state (persisted in RTC_DATA_ATTR across ESP32-S3 deep sleep)
@@ -123,29 +125,26 @@ struct SessionState {
     int flow_elapsed_seconds = 0;     // Used in Flowtime count-up mode
     bool return_to_flowtime = false;  // Break came from Flowtime vs Pomodoro
     bool is_warmup = false;           // 5-min anti-procrastination micro-start
+    bool warmup_extended = false;     // Extended from 5-min warmup into full block (avoid double count)
     int current_cycle = 1;            // 1..cycles_before_long
     bool is_long_break = false;
-    int menu_idx = 0;                 // Selected row in scrollable MENU (0..8)
+    int menu_idx = 0;                 // Selected row in MENU (0..5 primary, 0..4 secondary)
+    bool menu_secondary = false;      // false=primary launcher, true="Más opciones"
+    int zen_step = 0;                 // 0..2 in ZEN_BREAK
+    bool block_end_flash = false;     // Triggers peripheral invert-flash on block completion
     int selected_task_idx = 0;
     int selected_deadline_idx = 0;
     int edit_field_idx = 0;           // 0=Focus, 1=Short, 2=Long, 3=Cycles, 4=Profile
     int active_quote_idx = 0;
     int posture_tip_idx = 0;
     bool posture_alert_active = false;
-    bool break_reward_available = false; // Unlocked only upon completing a focus block
-    uint32_t challenge_seed = 1;
-    int challenge_round = 0;             // 0..2
-    int challenge_selected = 0;          // 0..2
-    int challenge_score = 0;             // 0..3
-    int challenge_last_xp = 0;
-    bool crate_opened = false;
-    int crate_badge_idx = 0;             // 0..11
-    bool crate_badge_is_new = false;
-    bool bonsai_show_collection = false;
+    int last_posture_minute = -1;     // Last posture alert minute slot (survives skipped ticks)
+    bool web_qr_wifi_mode = false;    // AP mode with password: true=Wi-Fi QR, false=Portal QR
     ScreenMode bonsai_return_screen = ScreenMode::MENU;
     int partial_refresh_count = 0;
     uint32_t last_nightly_sync_day_key = 0;
     uint64_t last_tick_epoch = 0;
+    uint64_t last_activity_epoch = 0; // Persisted in RTC so auto-hibernate & menu timeout survive deep sleep
     uint64_t web_started_epoch = 0;
     uint64_t last_idle_refresh_epoch = 0;
     int last_rendered_minute = -1;

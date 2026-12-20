@@ -1,5 +1,6 @@
 #include "core/app_controller.h"
 #include "core/ics_parser.h"
+#include "core/json_tiny.h"
 #include "core/storage.h"
 #include "ui/canvas_1bit.h"
 #include "ui/qr_tiny.h"
@@ -19,6 +20,8 @@ public:
     int flush_count = 0;
     int full_flushes = 0;
     int nightly_syncs = 0;
+    int config_writes = 0;
+    bool sync_should_succeed = true;
     bool web_on = false;
     PowerHint last_hint = PowerHint::DEEP_SLEEP;
     uint32_t last_wakeup = 0;
@@ -37,20 +40,22 @@ public:
         return true;
     }
     bool write_file(const std::string& name, const std::string& content) override {
+        if (name == "config.json") config_writes++;
         files[name] = content;
         return true;
     }
     NetworkInfo start_web_portal() override {
         web_on = true;
-        return {true, true, "FocusPaper-Setup", "192.168.4.1", "http://192.168.4.1"};
+        return {true, true, "FocusPaper-Setup", "testpass", "192.168.4.1", "http://192.168.4.1"};
     }
     void stop_web_portal() override { web_on = false; }
     NetworkInfo get_network_info() override {
-        return {web_on, true, "FocusPaper-Setup", "192.168.4.1", "http://192.168.4.1"};
+        return {web_on, true, "FocusPaper-Setup", "testpass", "192.168.4.1", "http://192.168.4.1"};
     }
     bool run_nightly_sync(const std::string&, const std::string&,
                           const std::string& ical_url, std::string& out_ics) override {
         nightly_syncs++;
+        if (!sync_should_succeed) return false;
         if (!ical_url.empty()) {
             out_ics =
                 "BEGIN:VCALENDAR\r\n"
@@ -86,9 +91,23 @@ int main() {
     assert(app.active_quote().tone == QuoteTone::TOUGH);
     UiRenderer::render(app, canvas);
 
-    // 2. Menu -> 5-min Warmup (idx 0) -> finishes -> WARMUP_DONE -> L extends to full block!
-    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU (idx 0 = Arranque 5 min)
+    // 2. 2-level Menu navigation + 5-min Warmup (primary idx 1) -> WARMUP_DONE -> L extends to full block!
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU primary (idx 0 = Pomodoro)
     assert(app.state().screen == ScreenMode::MENU);
+    assert(app.state().menu_secondary == false && app.state().menu_idx == 0);
+    for (int i = 0; i < 5; ++i) app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().menu_idx == 5); // Más opciones ▸
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS}); // Enter secondary
+    assert(app.state().menu_secondary == true && app.state().menu_idx == 0);
+    UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // Back to primary idx 5
+    assert(app.state().menu_secondary == false && app.state().menu_idx == 5);
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // Back to IDLE
+    assert(app.state().screen == ScreenMode::IDLE);
+
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU primary (idx 0)
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // idx 1 = Warmup 5m
+    assert(app.state().menu_idx == 1);
     app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // Enter warmup
     assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
     assert(app.state().is_warmup == true);
@@ -98,6 +117,8 @@ int main() {
     hal.epoch += 5 * 60 + 1;
     app.tick();
     assert(app.state().screen == ScreenMode::WARMUP_DONE);
+    assert(app.consume_flash_alert() == true);
+    assert(app.consume_flash_alert() == false);
     assert(app.today_sessions() == 1 && app.today_minutes() == 5);
     UiRenderer::render(app, canvas);
 
@@ -106,7 +127,7 @@ int main() {
     assert(app.state().is_warmup == false);
     assert(app.state().remaining_seconds == 20 * 60);
 
-    // 3. Anti-abandon confirmation: 2x opens CONFIRM_ABANDON; 1x goes back to focus; 2x -> L records abandon!
+    // 3. Anti-abandon confirmation: 2x opens CONFIRM_ABANDON; 1x AND 2x return safely; only L records abandon!
     app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
     assert(app.state().screen == ScreenMode::CONFIRM_ABANDON);
     UiRenderer::render(app, canvas);
@@ -115,7 +136,27 @@ int main() {
     assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
     assert(app.today_abandoned() == 0);
 
-    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // Try again
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // Open again
+    assert(app.state().screen == ScreenMode::CONFIRM_ABANDON);
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // 2x is ALSO safe cancel!
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    assert(app.today_abandoned() == 0);
+
+    // 3b. Complete extended warmup -> must NOT double-count session or minutes (1 session, 25 min, 25 XP)
+    int sessions_before_ext = app.today_sessions();
+    int mins_before_ext = app.today_minutes();
+    int xp_before_ext = app.stats().bonsai_xp;
+    hal.epoch += 20 * 60 + 1;
+    app.tick();
+    assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+    assert(app.today_sessions() == sessions_before_ext);
+    assert(app.today_minutes() == mins_before_ext + 20);
+    assert(app.stats().bonsai_xp == xp_before_ext + 15); // 10 warmup + 15 delta = 25 total
+
+    // 3c. Abandon real Pomodoro via 2x -> L
+    app.start_focus();
+    app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+    assert(app.state().screen == ScreenMode::CONFIRM_ABANDON);
     app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});   // Confirm give up
     assert(app.state().screen == ScreenMode::IDLE);
     assert(app.today_abandoned() == 1);
@@ -152,26 +193,35 @@ int main() {
     assert(qr.size == 25);
     assert(qr.get(0, 0) == true && qr.get(6, 0) == true && qr.get(0, 6) == true); // Finder corners
 
-    // 7. Web mode renders QR cleanly
+    // 7. Web mode renders dual QR in AP mode and toggles web_qr_wifi_mode with 1x
     app.toggle_web_portal();
     assert(app.state().screen == ScreenMode::WEB_CONFIG);
+    assert(app.state().web_qr_wifi_mode == true);
     UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().web_qr_wifi_mode == false);
+    UiRenderer::render(app, canvas);
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().web_qr_wifi_mode == true);
     app.toggle_web_portal();
 
-    // 8. Apple iCloud .ics parser + webcal:// normalization + 3x triple-click sync on Deadlines!
+    // 8. Apple iCloud .ics parser + webcal:// normalization + manual deadline preservation + 3x sync!
     assert(IcsParser::normalize_url("webcal://example.com/calendar.ics") ==
            "https://example.com/calendar.ics");
     AppConfig c = app.config();
     c.ical_url = "webcal://example.com/calendar.ics";
     app.update_config(c);
+    app.update_deadlines({{100, "Entrega manual", 20261225, false}});
     app.mutable_state().screen = ScreenMode::DEADLINES;
     int syncs_before = hal.nightly_syncs;
     app.on_button({ButtonId::PRG, ButtonGesture::TRIPLE_PRESS});
     assert(hal.nightly_syncs == syncs_before + 1);
-    assert(app.deadlines().size() == 2); // Past event (Dec 10) filtered out!
+    assert(app.deadlines().size() == 3); // Past event filtered, manual preserved!
     assert(app.deadlines()[0].title == "Examen de Sistemas"); // Folded line unfolded & sorted first!
     assert(app.deadlines()[0].target_day_key == 20261220);
-    assert(app.deadlines()[1].title == "Entrega Final, Parte 2"); // Escaped comma unescaped!
+    assert(app.deadlines()[1].title == "Entrega manual");
+    assert(app.deadlines()[1].from_ics == false);
+    assert(app.deadlines()[2].title == "Entrega Final, Parte 2"); // Escaped comma unescaped!
 
     // 9. Periodic posture & jaw relaxation reminder at minute 10 of a Pomodoro, auto-clears at minute 11
     app.start_focus(); // 25 min
@@ -188,53 +238,38 @@ int main() {
     app.tick();
     assert(app.state().posture_alert_active == false);
 
-    // 10. Break Reward: Reto Mental Express + Mystery Crate + Evolving Bonsai (break-only)
+    // 10. Passive Bonsai growth + POMODORO_BREAK (1x -> ZEN_BREAK, L -> skip_break) + BONSAI_VIEW read-only
     int xp_before = app.stats().bonsai_xp;
     hal.epoch += 15 * 60 + 5; // finish remaining 14 min of Pomodoro -> enters POMODORO_BREAK
     app.tick();
     assert(app.state().screen == ScreenMode::POMODORO_BREAK);
-    assert(app.state().break_reward_available == true);
+    assert(app.stats().bonsai_xp == xp_before + 25);
+    UiRenderer::render(app, canvas);
+
+    // 1x on POMODORO_BREAK opens 3-step ZEN_BREAK -> completes cleanly back to POMODORO_BREAK (no XP/crate)
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().screen == ScreenMode::ZEN_BREAK);
+    assert(app.state().zen_step == 0);
+    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+    assert(app.state().zen_step == 1);
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().zen_step == 2);
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+    assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+    assert(app.state().zen_step == 0);
     assert(app.stats().bonsai_xp == xp_before + 25);
 
-    // Long press on POMODORO_BREAK enters BREAK_CHALLENGE
-    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
-    assert(app.state().screen == ScreenMode::BREAK_CHALLENGE);
-    assert(app.state().challenge_round == 0);
-
-    // Answer all 3 rounds correctly
-    for (int r = 0; r < 3; ++r) {
-        ChallengeQuestion q = app.current_challenge_question();
-        assert(!q.prompt.empty());
-        while (app.state().challenge_selected != q.correct_idx) {
-            app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
-        }
-        UiRenderer::render(app, canvas);
-        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
-    }
-    assert(app.state().screen == ScreenMode::REWARD_CRATE);
-    assert(app.state().crate_opened == false);
-    assert(app.state().challenge_score == 3);
-    assert(app.state().break_reward_available == false);
-    assert(app.stats().bonsai_xp == xp_before + 25 + 15);
+    // Passive BONSAI_VIEW: 1x is a no-op; 2x returns to POMODORO_BREAK; L on break skips break
+    app.open_bonsai_view(ScreenMode::POMODORO_BREAK);
+    assert(app.state().screen == ScreenMode::BONSAI_VIEW);
     UiRenderer::render(app, canvas);
-
-    // Open mystery crate with L -> unlocks badge & increments crates_opened
-    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
-    assert(app.state().crate_opened == true);
-    assert(app.stats().crates_opened == 1);
-    assert(app.unlocked_badges_count() == 1);
-    UiRenderer::render(app, canvas);
-
-    // Press 1x -> Bonsai view, 1x -> Collection grid, 2x -> back to POMODORO_BREAK
     app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
     assert(app.state().screen == ScreenMode::BONSAI_VIEW);
-    assert(app.state().bonsai_show_collection == false);
-    UiRenderer::render(app, canvas);
-    app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
-    assert(app.state().bonsai_show_collection == true);
-    UiRenderer::render(app, canvas);
     app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
     assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+    app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS}); // skip_break -> POMODORO_FOCUS
+    assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+    app.cancel_session();
 
     // Abandoning a Pomodoro reduces bonsai_vitality
     app.start_focus();
@@ -268,6 +303,351 @@ int main() {
     assert(bat(100) == 100 && bat(96) == 100 && bat(95) == 95 && bat(87) == 90);
     assert(bat(15) == 15 && bat(11) == 15 && bat(10) == 10 && bat(9) == 9 && bat(1) == 1 && bat(0) == 0);
 
-    std::cout << "[OK] All FocusPaper tests (Warmup, Anti-Abandon, Posture, Bonsai+Crate, Hibernate, Flexible Streak, Battery, QR, iCloud .ics) passed!\n";
+    // 13. Deep sleep RTC restoration (last_activity_epoch survives wakeups -> auto-hibernate + submenu timeout)
+    {
+        AppController rtc_app(hal);
+        rtc_app.init(false);
+        assert(rtc_app.state().screen == ScreenMode::IDLE);
+        for (int i = 0; i < 4; ++i) {
+            SessionState rtc = rtc_app.state();
+            hal.epoch += 30 * 60;
+            AppController woken(hal);
+            woken.mutable_state() = rtc;
+            woken.init(true);
+            rtc_app.mutable_state() = woken.state();
+        }
+        SessionState rtc = rtc_app.state();
+        hal.epoch += 60; // total 121 min idle across 5 deep-sleep wakeups
+        AppController woken(hal);
+        woken.mutable_state() = rtc;
+        woken.init(true);
+        assert(woken.state().screen == ScreenMode::HIBERNATE);
+
+        // Submenu 300s timeout survives deep sleep
+        woken.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // IDLE
+        woken.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU
+        assert(woken.state().screen == ScreenMode::MENU);
+        SessionState menu_rtc = woken.state();
+        hal.epoch += 301;
+        AppController woken_menu(hal);
+        woken_menu.mutable_state() = menu_rtc;
+        woken_menu.init(true);
+        assert(woken_menu.state().screen == ScreenMode::IDLE);
+    }
+
+    // 14. Cold boot epoch==0 and huge dt (>3h) in focus does NOT complete block as studied
+    {
+        MockHAL cold;
+        cold.epoch = 0;
+        AppController c_app(cold);
+        c_app.init(false);
+        c_app.start_focus();
+        cold.epoch = 86400ULL; // NTP jump from 0 -> must resync safely without completing
+        c_app.tick();
+        assert(c_app.state().screen == ScreenMode::POMODORO_FOCUS);
+        assert(c_app.stats().total_sessions == 0);
+        cold.epoch += 86400ULL; // Huge elapsed jump (>3h) -> pauses instead of completing as studied
+        c_app.tick();
+        assert(c_app.state().screen == ScreenMode::POMODORO_PAUSED);
+        assert(c_app.stats().total_sessions == 0);
+    }
+
+    // 15. Safe POMODORO_PAUSED (1x harmless), Flowtime >=5m confirm & <5m no reward, POMODORO_EDIT saves on exit
+    {
+        app.start_focus();
+        int rem_before = app.state().remaining_seconds;
+        int prof_before = app.config().active_profile_idx;
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // PAUSE
+        assert(app.state().screen == ScreenMode::POMODORO_PAUSED);
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // Harmless!
+        assert(app.state().screen == ScreenMode::POMODORO_PAUSED);
+        assert(app.state().remaining_seconds == rem_before);
+        assert(app.config().active_profile_idx == prof_before);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS}); // Resume
+        assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+        app.cancel_session();
+
+        // Flowtime < 5m cancels without recording session/XP
+        int sess_before_ft = app.stats().total_sessions;
+        app.start_flowtime(0);
+        hal.epoch += 3 * 60;
+        app.tick();
+        app.finish_flowtime();
+        assert(app.state().screen == ScreenMode::IDLE);
+        assert(app.stats().total_sessions == sess_before_ft);
+
+        // Flowtime >= 5m requires CONFIRM_ABANDON on 2x
+        app.start_flowtime(0);
+        hal.epoch += 6 * 60;
+        app.tick();
+        app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+        assert(app.state().screen == ScreenMode::CONFIRM_ABANDON);
+        app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+        assert(app.state().screen == ScreenMode::FLOWTIME_FOCUS);
+        app.cancel_session();
+
+        // POMODORO_EDIT defers save_config until exit
+        app.mutable_state().screen = ScreenMode::POMODORO_EDIT;
+        app.mutable_state().edit_field_idx = 0;
+        int writes_before = hal.config_writes;
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+        assert(hal.config_writes == writes_before);
+        app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS});
+        assert(hal.config_writes == writes_before + 1);
+    }
+
+    // 16. Posture reminder clears on pause & fires even across skipped minute; BONSAI_VIEW break sleep
+    {
+        app.start_focus();
+        hal.epoch += 10 * 60 + 1;
+        app.tick();
+        assert(app.state().posture_alert_active == true);
+        app.toggle_pause();
+        assert(app.state().posture_alert_active == false);
+        app.cancel_session();
+
+        // Skip from min 9 to min 11 -> posture still fires once
+        app.start_focus();
+        hal.epoch += 9 * 60;
+        app.tick();
+        assert(app.state().posture_alert_active == false);
+        hal.epoch += 2 * 60;
+        app.tick();
+        assert(app.state().posture_alert_active == true);
+        app.cancel_session();
+
+        // Warmup with focus_min == 5 transitions straight to break (no second 5-min block)
+        AppConfig cfg5 = app.config();
+        cfg5.profiles[cfg5.active_profile_idx].focus_min = 5;
+        app.update_config(cfg5);
+        app.start_warmup();
+        hal.epoch += 5 * 60 + 1;
+        app.tick();
+        assert(app.state().screen == ScreenMode::WARMUP_DONE);
+        app.continue_from_warmup();
+        assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+
+        // BONSAI_VIEW during break uses break wakeup (<=60s), not 300s
+        app.open_bonsai_view(ScreenMode::POMODORO_BREAK);
+        assert(app.recommended_sleep_seconds() <= 60);
+        hal.epoch += app.state().remaining_seconds + 1;
+        app.tick();
+        assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+        assert(hal.last_wakeup <= 60);
+        app.cancel_session();
+    }
+
+    // 17. Nightly sync retry on failure, delta <= 60s today, and backward clock protection
+    {
+        hal.sync_should_succeed = false;
+        hal.dt.hour = 3;
+        hal.dt.minute = 59;
+        hal.dt.second = 30;
+        app.mutable_state().last_nightly_sync_day_key = 0;
+        app.tick();
+        assert(app.seconds_until_nightly_sync() == 30);
+        bool ok = app.trigger_sync_now();
+        assert(!ok);
+        assert(app.state().last_nightly_sync_day_key != hal.dt.day_key());
+        hal.sync_should_succeed = true;
+
+        // Backward clock does not overwrite last_active_day_key backward
+        uint32_t saved_day = app.stats().last_active_day_key;
+        hal.dt.day -= 5;
+        app.start_flowtime(10);
+        app.finish_flowtime();
+        assert(app.stats().last_active_day_key >= saved_day);
+        app.cancel_session();
+    }
+
+    // 18. TinyJson safety: \uXXXX UTF-8 decode, trueXYZ reject, overflow reject, deep nesting
+    {
+        std::string j1 = "\"Espa\\u00F1a\"";
+        TinyJson::Reader r1(j1);
+        std::string s;
+        assert(r1.read_string(s) && s == "Espa\xC3\xB1" "a");
+
+        std::string j2 = "trueXYZ";
+        TinyJson::Reader r2(j2);
+        bool b = false;
+        assert(!r2.read_bool(b));
+
+        std::string j3 = "99999999999999999999";
+        TinyJson::Reader r3(j3);
+        int iv = 0;
+        assert(!r3.read_int(iv));
+
+        std::string deep(64, '[');
+        deep += std::string(64, ']');
+        TinyJson::Reader r4(deep);
+        r4.skip_value(); // Must not stack overflow
+    }
+
+    // 19. IcsParser: skips VALARM and STATUS:CANCELLED, parses UTC Z
+    {
+        std::string ics =
+            "BEGIN:VCALENDAR\r\n"
+            "BEGIN:VEVENT\r\n"
+            "DTSTART:20261222T100000Z\r\n"
+            "SUMMARY:Cancelado\r\n"
+            "STATUS:CANCELLED\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VEVENT\r\n"
+            "DTSTART:20261223T090000Z\r\n"
+            "SUMMARY:Parcial Fisica\r\n"
+            "BEGIN:VALARM\r\n"
+            "ACTION:DISPLAY\r\n"
+            "SUMMARY:Alarma falsa\r\n"
+            "END:VALARM\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n";
+        auto evs = IcsParser::parse_upcoming(ics, 20261220, 10);
+        assert(evs.size() == 1);
+        assert(evs[0].title == "Parcial Fisica");
+        assert(evs[0].target_day_key == 20261223);
+    }
+
+    // 20. Storage robustness: truncated JSON preserves data & config clamps out-of-range values
+    {
+        std::vector<TaskItem> tasks = {{1, "Keep me", false, 2, "", 0}};
+        assert(!Storage::deserialize_tasks("[{\"id\":2,\"title\":\"Cut", tasks));
+        assert(tasks.size() == 1 && tasks[0].title == "Keep me");
+
+        AppConfig clamped = Storage::default_config();
+        Storage::deserialize_config(
+            "{\"daily_goal_sessions\":999,\"web_timeout_min\":999,\"nightly_sync_hour\":99}",
+            clamped);
+        assert(clamped.daily_goal_sessions <= 24);
+        assert(clamped.web_timeout_min <= 30);
+        assert(clamped.nightly_sync_hour <= 23);
+    }
+
+    // 21. Wave 2: TASKS toggle with L & preserve selection on 2x -> IDLE
+    {
+        app.update_tasks({
+            {1, "Tema 1", false, 0, "SO", 3},
+            {2, "Tema 2", false, 1, "ALG", 4}
+        });
+        app.mutable_state().screen = ScreenMode::TASKS;
+        app.mutable_state().selected_task_idx = 0;
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // idx 1
+        assert(app.state().selected_task_idx == 1);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // toggle done
+        assert(app.tasks()[1].done == true);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // toggle back
+        assert(app.tasks()[1].done == false);
+        app.on_button({ButtonId::PRG, ButtonGesture::DOUBLE_PRESS}); // IDLE, keeps idx 1
+        assert(app.state().screen == ScreenMode::IDLE);
+        assert(app.state().selected_task_idx == 1);
+    }
+
+    // 22. Wave 2: ZEN_BREAK 3-step guided pause -> returns cleanly to POMODORO_BREAK (no XP/crate), sleep <= 60s
+    {
+        app.start_focus();
+        hal.epoch += 25 * 60 + 1;
+        app.tick();
+        assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+        assert(app.consume_flash_alert() == true); // flash alert on focus end
+        int xp_pre_zen = app.stats().bonsai_xp;
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // 1x -> ZEN_BREAK
+        assert(app.state().screen == ScreenMode::ZEN_BREAK);
+        assert(app.state().zen_step == 0);
+        assert(app.recommended_sleep_seconds() <= 60);
+        UiRenderer::render(app, canvas);
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // step 1
+        assert(app.state().zen_step == 1);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // step 2
+        assert(app.state().zen_step == 2);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});  // complete -> POMODORO_BREAK
+        assert(app.state().screen == ScreenMode::POMODORO_BREAK);
+        assert(app.state().zen_step == 0);
+        assert(app.stats().bonsai_xp == xp_pre_zen);
+        app.cancel_session();
+    }
+
+    // 23. Wave 2: Seasonal Bonsai (>=700 XP -> L plants new species) + update_stats() + break flash
+    {
+        AppStats st = app.stats();
+        st.bonsai_xp = 720;
+        st.bonsai_vitality = 1;
+        st.bonsai_completed_trees = 0;
+        st.bonsai_species = 0;
+        assert(app.update_stats(st));
+        app.open_bonsai_view(ScreenMode::IDLE);
+        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
+        assert(app.stats().bonsai_completed_trees == 1);
+        assert(app.stats().bonsai_xp == 0);
+        assert(app.stats().bonsai_vitality == 3);
+        assert(app.stats().bonsai_species == 1);
+        UiRenderer::render(app, canvas);
+        app.cancel_session();
+
+        // Flash alert on break completion
+        app.start_focus();
+        hal.epoch += 25 * 60 + 1;
+        app.tick();
+        assert(app.consume_flash_alert() == true);
+        hal.epoch += app.state().remaining_seconds + 1;
+        app.tick();
+        assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
+        assert(app.consume_flash_alert() == true);
+        app.cancel_session();
+    }
+
+    // 24. Wave 2: IcsParser::parse keyword filter + RRULE FREQ=WEEKLY
+    {
+        std::string ics =
+            "BEGIN:VCALENDAR\r\n"
+            "BEGIN:VEVENT\r\n"
+            "DTSTART:20261215T090000Z\r\n"
+            "SUMMARY:Clase semanal SO\r\n"
+            "RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=3\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VEVENT\r\n"
+            "DTSTART:20261221T100000Z\r\n"
+            "SUMMARY:Examen Calculo\r\n"
+            "END:VEVENT\r\n"
+            "BEGIN:VEVENT\r\n"
+            "DTSTART:20261222T100000Z\r\n"
+            "SUMMARY:Cafe con amigos\r\n"
+            "END:VEVENT\r\n"
+            "END:VCALENDAR\r\n";
+        auto filtered = IcsParser::parse(ics, 20261220, "examen, clase");
+        assert(filtered.size() >= 2);
+        bool saw_cafe = false, saw_examen = false, saw_weekly = false;
+        for (const auto& d : filtered) {
+            if (d.title.find("Cafe") != std::string::npos) saw_cafe = true;
+            if (d.title.find("Examen") != std::string::npos) saw_examen = true;
+            if (d.title.find("Clase semanal") != std::string::npos && d.target_day_key >= 20261220) saw_weekly = true;
+        }
+        assert(!saw_cafe && saw_examen && saw_weekly);
+    }
+
+    // 25. Wave 2: Storage round-trip for subject, target_pomodoros, ical_filter_keywords, bonsai fields
+    {
+        std::vector<TaskItem> orig_tasks = {{7, "Practicas", false, 2, "SO", 5}};
+        std::vector<TaskItem> loaded_tasks;
+        assert(Storage::deserialize_tasks(Storage::serialize_tasks(orig_tasks), loaded_tasks));
+        assert(loaded_tasks.size() == 1);
+        assert(loaded_tasks[0].subject == "SO");
+        assert(loaded_tasks[0].target_pomodoros == 5);
+
+        AppConfig orig_cfg = Storage::default_config();
+        orig_cfg.ical_filter_keywords = "Examen, Entrega";
+        AppConfig loaded_cfg = Storage::default_config();
+        assert(Storage::deserialize_config(Storage::serialize_config(orig_cfg), loaded_cfg));
+        assert(loaded_cfg.ical_filter_keywords == "Examen, Entrega");
+
+        AppStats orig_st = Storage::default_stats();
+        orig_st.bonsai_completed_trees = 3;
+        orig_st.bonsai_species = 2;
+        AppStats loaded_st = Storage::default_stats();
+        assert(Storage::deserialize_stats(Storage::serialize_stats(orig_st), loaded_st));
+        assert(loaded_st.bonsai_completed_trees == 3);
+        assert(loaded_st.bonsai_species == 2);
+    }
+
+    std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";
     return 0;
 }

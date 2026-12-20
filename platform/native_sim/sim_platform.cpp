@@ -15,6 +15,7 @@ namespace {
 
 constexpr uint32_t LONG_PRESS_MS = 750;
 constexpr uint32_t DOUBLE_CLICK_MS = 320;
+constexpr uint32_t DEBOUNCE_MS = 35;
 
 struct SingleButtonHelp {
     const char* short_act;
@@ -27,37 +28,35 @@ SingleButtonHelp help_for_screen(ScreenMode mode) {
         case ScreenMode::IDLE:
             return {"Abrir Menú", "Empezar Pomodoro", "— (ya en Inicio)"};
         case ScreenMode::MENU:
-            return {"Deslizar abajo", "Entrar / Abrir", "Volver a Inicio"};
+            return {"Mover fila", "Entrar / Más opc.", "Atrás / Inicio"};
         case ScreenMode::POMODORO_FOCUS:
-            return {"Pausar sesión", "Marcar tarea hecha", "Cancelar a Inicio"};
+            return {"Pausar sesión", "Marcar tarea hecha", "Confirmar abandono"};
         case ScreenMode::POMODORO_PAUSED:
-            return {"Cambiar perfil", "Reanudar sesión", "Salir (confirmar)"};
+            return {"Sin acción (seguro)", "Reanudar sesión", "Salir (confirmar)"};
         case ScreenMode::CONFIRM_ABANDON:
-            return {"Seguir estudiando", "Rendirme (registra)", "Salir (rendirme)"};
+            return {"Seguir estudiando", "Rendirme (registra)", "Seguir estudiando"};
         case ScreenMode::WARMUP_DONE:
             return {"Seguir en Flowtime", "Extender bloque", "Volver a Inicio"};
         case ScreenMode::FLOWTIME_FOCUS:
-            return {"Pausar flujo", "Terminar y descansar", "Cancelar sin guardar"};
+            return {"Pausar flujo", "Terminar y descansar", "Salir (>=5m conf.)"};
         case ScreenMode::FLOWTIME_PAUSED:
-            return {"Reanudar flujo", "Terminar y descansar", "Cancelar sin guardar"};
+            return {"Reanudar flujo", "Terminar y descansar", "Salir (>=5m conf.)"};
         case ScreenMode::POMODORO_BREAK:
-            return {"Saltar / Mi Bonsái", "Reto + Caja / Seguir", "Volver a Inicio"};
-        case ScreenMode::BREAK_CHALLENGE:
-            return {"Cambiar opción", "Confirmar respuesta", "Volver al descanso"};
-        case ScreenMode::REWARD_CRATE:
-            return {"Abrir / Ver Bonsái", "Abrir caja / Volver", "Volver al descanso"};
+            return {"Pausa Zen (3 pasos)", "Saltar descanso", "Volver a Inicio"};
+        case ScreenMode::ZEN_BREAK:
+            return {"Siguiente paso", "Siguiente / Volver", "Volver al descanso"};
         case ScreenMode::BONSAI_VIEW:
-            return {"Bonsái / Medallas", "-", "Volver atrás"};
+            return {"-", "Nuevo (si >=700 XP)", "Volver atrás"};
         case ScreenMode::TASKS:
-            return {"Deslizar tarea", "Enfocar esta tarea", "Volver al Menú"};
+            return {"Deslizar tarea", "Hecha / Pendiente", "Volver a Inicio"};
         case ScreenMode::POMODORO_EDIT:
-            return {"Subir valor / Perfil", "Siguiente / Empezar", "Volver al Menú"};
+            return {"Subir valor / Perfil", "Siguiente / Empezar", "Guardar y volver"};
         case ScreenMode::DEADLINES:
             return {"Deslizar entrega", "Empezar Pomodoro", "Volver al Menú"};
         case ScreenMode::STATS:
             return {"Ver Mi Bonsái", "Ver Mi Bonsái", "Volver al Menú"};
         case ScreenMode::WEB_CONFIG:
-            return {"-", "Cerrar Portal Web", "Salir (Cerrar Web)"};
+            return {"QR Wi-Fi / Portal", "Cerrar Portal Web", "Salir (Cerrar Web)"};
         case ScreenMode::HIBERNATE:
             return {"Despertar a Inicio", "Empezar Pomodoro", "Despertar a Inicio"};
     }
@@ -203,20 +202,30 @@ NetworkInfo SimPlatform::get_network_info() {
     return ni;
 }
 
-bool SimPlatform::run_nightly_sync(const std::string&, const std::string&,
+bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::string&,
                                    const std::string& ical_url,
                                    std::string& out_ics_payload) {
     out_ics_payload.clear();
+    if (wifi_ssid.empty()) {
+        last_event_text_ = "Falta SSID Wi-Fi para sincronizar";
+        last_event_ms_ = SDL_GetTicks();
+        std::cout << "[SIM] Sync abortada: falta Wi-Fi SSID\n";
+        return false;
+    }
+
+    bool ok = true;
     if (!ical_url.empty()) {
         std::string url = IcsParser::normalize_url(ical_url);
-        // Basic URL character sanity check before invoking curl
-        bool safe = (url.compare(0, 8, "https://") == 0 || url.compare(0, 7, "http://") == 0);
+        // Require https:// after webcal:// normalization and block shell metacharacters
+        bool safe = (url.compare(0, 8, "https://") == 0);
         for (char c : url) {
-            if (c == '\'' || c == '"' || c == ';' || c == '`' || c == '$' || c == '|' || c == '&' || c == '\n') {
+            if (c == '\'' || c == '"' || c == ';' || c == '`' || c == '$' ||
+                c == '|' || c == '&' || c == '\n' || c == '\r') {
                 safe = false;
                 break;
             }
         }
+        int exit_status = -1;
         if (safe) {
             std::string cmd = "curl -fsSL --max-time 6 '" + url + "' 2>/dev/null";
             FILE* fp = ::popen(cmd.c_str(), "r");
@@ -226,14 +235,17 @@ bool SimPlatform::run_nightly_sync(const std::string&, const std::string&,
                     out_ics_payload.append(buf, n);
                     if (out_ics_payload.size() > 262144) break;
                 }
-                ::pclose(fp);
+                exit_status = ::pclose(fp);
             }
         }
-        if (!out_ics_payload.empty()) {
+        if (safe && exit_status == 0 && !out_ics_payload.empty()) {
             last_event_text_ = "Apple Calendar sincronizado OK";
             std::cout << "[SIM] Apple Calendar (.ics) descargado (" << out_ics_payload.size() << " bytes)\n";
         } else {
-            last_event_text_ = "Error descargando calendario .ics";
+            ok = false;
+            out_ics_payload.clear();
+            last_event_text_ = safe ? "Error descargando calendario .ics"
+                                    : "URL .ics no válida (use https:// o webcal://)";
             std::cout << "[SIM] No se pudo descargar el .ics desde: " << url << "\n";
         }
     } else {
@@ -241,7 +253,7 @@ bool SimPlatform::run_nightly_sync(const std::string&, const std::string&,
         std::cout << "[SIM] Sync nocturna simulada: hora NTP sincronizada\n";
     }
     last_event_ms_ = SDL_GetTicks();
-    return true;
+    return ok;
 }
 
 void SimPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {
@@ -267,24 +279,34 @@ void SimPlatform::dispatch_gesture(ButtonGesture g, AppController& app) {
     app.on_button({ButtonId::PRG, g});
 }
 
-void SimPlatform::handle_button_down(uint32_t now_ms) {
-    if (!prg_btn_.is_down) {
-        prg_btn_.is_down = true;
-        prg_btn_.down_ms = now_ms;
-        prg_btn_.long_fired = false;
+void SimPlatform::handle_raw_button(bool raw_down, uint32_t now_ms) {
+    if (raw_down != prg_btn_.raw_down) {
+        prg_btn_.raw_down = raw_down;
+        prg_btn_.raw_change_ms = now_ms;
     }
+}
+
+void SimPlatform::handle_button_down(uint32_t now_ms) {
+    handle_raw_button(true, now_ms);
 }
 
 void SimPlatform::handle_button_up(uint32_t now_ms) {
-    if (!prg_btn_.is_down) return;
-    prg_btn_.is_down = false;
-    if (!prg_btn_.long_fired) {
-        prg_btn_.pending_clicks++;
-        prg_btn_.last_release_ms = now_ms;
-    }
+    handle_raw_button(false, now_ms);
 }
 
 void SimPlatform::flush_button_gestures(uint32_t now_ms, AppController& app) {
+    if (prg_btn_.raw_down != prg_btn_.is_down &&
+        (now_ms - prg_btn_.raw_change_ms >= DEBOUNCE_MS)) {
+        prg_btn_.is_down = prg_btn_.raw_down;
+        if (prg_btn_.is_down) {
+            prg_btn_.down_ms = now_ms;
+            prg_btn_.long_fired = false;
+        } else if (!prg_btn_.long_fired) {
+            prg_btn_.pending_clicks++;
+            prg_btn_.last_release_ms = now_ms;
+        }
+    }
+
     if (prg_btn_.is_down && !prg_btn_.long_fired && (now_ms - prg_btn_.down_ms >= LONG_PRESS_MS)) {
         prg_btn_.long_fired = true;
         prg_btn_.pending_clicks = 0;
@@ -343,6 +365,7 @@ bool SimPlatform::poll_and_present(AppController& app) {
         } else if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT) {
             SDL_Point pt{ev.button.x, ev.button.y};
             if (SDL_PointInRect(&pt, &edge_prg_rect_) || SDL_PointInRect(&pt, &main_prg_rect_)) {
+                prg_btn_.mouse_pressed_prg = true;
                 handle_button_down(now_ms);
             } else if (SDL_PointInRect(&pt, &g1_rect_)) {
                 dispatch_gesture(ButtonGesture::SHORT_PRESS, app);
@@ -358,7 +381,10 @@ bool SimPlatform::poll_and_present(AppController& app) {
                 fast_forward_seconds(24 * 3600);
             }
         } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
-            handle_button_up(now_ms);
+            if (prg_btn_.mouse_pressed_prg) {
+                prg_btn_.mouse_pressed_prg = false;
+                handle_button_up(now_ms);
+            }
         }
     }
 
@@ -514,7 +540,7 @@ void SimPlatform::render_window(const AppController& app) {
     draw_overlay_text(26, 534, line1, 1, {205, 210, 218, 255});
 
     if (http_.is_running()) {
-        draw_overlay_text(26, 556, "Portal Web Local activo -> " + http_.url() + "   (Pulsa [W] o clic en 1x para cerrar)",
+        draw_overlay_text(26, 556, "Portal Web Local activo -> " + http_.url() + "   (Pulsa [W], L o 2x para cerrar)",
                           1, {132, 232, 172, 255});
     } else {
         char line2[140];

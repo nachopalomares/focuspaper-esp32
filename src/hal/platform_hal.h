@@ -55,6 +55,7 @@ struct NetworkInfo {
     bool active = false;
     bool ap_mode = false;
     std::string ssid;
+    std::string ap_password;
     std::string ip;
     std::string url;
 };

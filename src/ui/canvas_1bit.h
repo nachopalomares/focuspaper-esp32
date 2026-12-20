@@ -32,6 +32,9 @@ public:
     void fill_round_rect(int x, int y, int w, int h, int r, bool white = BLACK);
     void draw_dotted_hline(int x, int y, int w, int step = 3, bool white = BLACK);
 
+    // Safe UTF-8 truncation by Unicode codepoint count (never splits multibyte chars)
+    static std::string utf8_truncate_chars(const std::string& s, size_t max_chars);
+
     // Proportional UTF-8 e-Ink text rendering (with Spanish accents & true descenders)
     int measure_text_width(const std::string& text, FontStyle style = FontStyle::UI, int scale = 1) const;
     void draw_text(int x, int y, const std::string& text, FontStyle style = FontStyle::UI, bool white = BLACK, int scale = 1);

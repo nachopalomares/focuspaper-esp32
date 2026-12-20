@@ -1,10 +1,13 @@
 #pragma once
 
 #include "core/app_controller.h"
+#include <cstddef>
 #include <string>
 
 class SimHttpServer {
 public:
+    static constexpr size_t MAX_BODY_BYTES = 131072;
+
     SimHttpServer() = default;
     ~SimHttpServer();
 

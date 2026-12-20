@@ -5,7 +5,7 @@
 
 namespace UiRenderer {
 
-// Renders the current state of AppController onto a 200x200 1-bit e-Paper canvas.
+// Renders the current state of AppController onto a 250x122 1-bit e-Paper canvas.
 void render(const AppController& app, Canvas1Bit& canvas);
 
 } // namespace UiRenderer

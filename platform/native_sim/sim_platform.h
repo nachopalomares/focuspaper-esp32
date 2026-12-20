@@ -10,6 +10,9 @@
 
 struct SimButtonTracker {
     bool is_down = false;
+    bool raw_down = false;
+    bool mouse_pressed_prg = false;
+    uint32_t raw_change_ms = 0;
     uint32_t down_ms = 0;
     bool long_fired = false;
     int pending_clicks = 0;
@@ -47,6 +50,7 @@ public:
 
 private:
     void dispatch_gesture(ButtonGesture g, AppController& app);
+    void handle_raw_button(bool raw_down, uint32_t now_ms);
     void handle_button_down(uint32_t now_ms);
     void handle_button_up(uint32_t now_ms);
     void flush_button_gestures(uint32_t now_ms, AppController& app);

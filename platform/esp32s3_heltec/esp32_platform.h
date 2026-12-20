@@ -40,6 +40,7 @@ public:
 
 private:
     void read_battery_safe(int& pct, float& volts);
+    bool is_battery_safe_for_wifi() const;
     void sync_ntp_if_connected();
 
     PowerHint power_hint_ = PowerHint::DEEP_SLEEP;
@@ -48,6 +49,9 @@ private:
     uint32_t last_button_ms_ = 0;
     int cached_bat_pct_ = 85;
     float cached_bat_v_ = 4.0f;
+    bool fs_mounted_ = false;
+    bool epd_initialized_ = false;
+    bool timer_wakeup_ = false;
 };
 
 #endif // PLATFORM_SIMULATOR
