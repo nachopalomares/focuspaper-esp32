@@ -20,7 +20,7 @@
 
 ---
 
-**FocusPaper** convierte una placa **Heltec Wireless Paper (ESP32-S3FN8)** en un compañero de escritorio dedicado al estudio sin distracciones ni móvil. Diseñado para controlarse con **un solo botón físico `PRG`**, pantalla e-Paper de `250 × 122` en 1-bit y batería de **1500 mAh** con *deep sleep* de **~20 µA** (meses de autonomía), incluye además un **simulador nativo en C++/SDL2 para macOS**.
+**FocusPaper** convierte una placa **Heltec Wireless Paper (ESP32-S3FN8)** en un compañero de escritorio dedicado al estudio sin distracciones ni móvil. Diseñado para controlarse con **un solo botón físico `PRG`**, pantalla e-Paper de `250 × 122` en 1-bit *paper-first* y batería de **1500 mAh** con *deep sleep* de **~20 µA** (meses de autonomía), incluye además un **simulador nativo en C++/SDL2 para macOS**.
 
 ## Capturas de pantalla
 
@@ -31,48 +31,38 @@
       <sub><b>Inicio sin reloj</b> — Próximo examen, frase inteligente y tarea activa</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/menu.png" alt="Menú principal" width="100%" /><br />
-      <sub><b>Menú principal</b> — Ordenado por frecuencia de uso y accesos rápidos</sub>
+      <img src="docs/images/menu.png" alt="Menú de 2 niveles" width="100%" /><br />
+      <sub><b>Menú de 2 niveles</b> — 5 acciones frecuentes + <i>Más opciones</i></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/focus.png" alt="Enfoque Pomodoro" width="100%" /><br />
-      <sub><b>Enfoque Pomodoro</b> — Dígitos geométricos, progreso y tarea activa</sub>
+      <sub><b>Enfoque Pomodoro</b> — Dígitos geométricos, progreso y tarea <code>[SUBJ]</code></sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/posture.png" alt="Aviso de postura y mandíbula" width="100%" /><br />
-      <sub><b>Aviso de postura y mandíbula</b> — Tarjeta invertida cada 5/10/15 min</sub>
+      <sub><b>Aviso de postura y mandíbula</b> — Tarjeta <i>paper-first</i> cada 5/10/15 min</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/bonsai.png" alt="Bonsái evolutivo" width="100%" /><br />
-      <sub><b>Bonsái pixel-art evolutivo</b> — 5 fases, barra de XP y vitalidad</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/challenge.png" alt="Reto Mental Express" width="100%" /><br />
-      <sub><b>Reto Mental Express (solo en descansos)</b> — 3 rondas de cálculo y lógica</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/crate.png" alt="Caja Sorpresa" width="100%" /><br />
-      <sub><b>Caja Sorpresa</b> — 12 medallas pixel-art coleccionables (Común / Raro / Épico)</sub>
+      <img src="docs/images/bonsai.png" alt="Bonsái pasivo por temporadas" width="100%" /><br />
+      <sub><b>Bonsái pasivo por temporadas</b> — 5 fases, vitalidad y Pino/Cerezo/Arce</sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/stats.png" alt="Estadísticas de estudio" width="100%" /><br />
-      <sub><b>Estadísticas</b> — Gráfica de 7 días, meta diaria y racha flexible</sub>
+      <sub><b>Estadísticas</b> — Gráfica de 7 días, meta diaria y estado del Bonsái</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/hibernate.png" alt="Fin de jornada" width="100%" /><br />
-      <sub><b>Fin de jornada</b> — Resumen congelado con Bonsái y deep sleep (~20 µA)</sub>
+      <sub><b>Fin de jornada</b> — Resumen congelado, <i>Mañana:</i> y deep sleep (~20 µA)</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/web_qr.png" alt="Portal Web Local con QR" width="100%" /><br />
-      <sub><b>Portal Web Local</b> — QR escaneable para tareas, frases, CSV y backup</sub>
+      <img src="docs/images/web_qr.png" alt="Portal Web Local doble QR" width="100%" /><br />
+      <sub><b>Portal Web Local</b> — Doble QR (Wi-Fi / Portal) para ajustes, CSV y backup</sub>
     </td>
   </tr>
 </table>
@@ -80,36 +70,42 @@
 ## Características principales
 
 ### Enfoque y anti-procrastinación
-- **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tu próximo examen/entrega, tu **tarea activa** y **frases inteligentes** (frases de *presión* cuando llevas `0` sesiones hoy o rompiste tu racha; frases de *disciplina* en cuanto arrancas).
+- **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tu próximo examen/entrega, tu **tarea activa** (con prefijo `[SUBJ]` opcional y progreso `2/4p`) y **frases inteligentes** (frases de *presión* cuando llevas `0` sesiones hoy; frases de *motivación* en cuanto arrancas).
+- **Menú de 2 niveles:**
+  - *Principal:* **Pomodoro**, **Warmup 5m**, **Flowtime**, **Tareas**, **Fin de jornada** y **Más opciones**.
+  - *Más opciones:* **Entregas**, **Bonsái**, **Estadísticas**, **Ajustar Pomodoro** y **Portal Web**.
 - **Tres modos de enfoque:**
   - **Pomodoro configurable en el propio dispositivo** (*Enfoque, Descanso corto, Descanso largo, Ciclos y Perfil*).
-  - **Arranque rápido 5 min** — regla de los 5 minutos para romper la pereza, con extensión directa a bloque completo o Flowtime.
+  - **Arranque rápido 5 min** — rompe la pereza con un micro-bloque de 5 min y se extiende al resto del Pomodoro o a Flowtime sin duplicar sesiones.
   - **Modo Flowtime** — cronómetro libre hacia arriba con cálculo automático de descanso proporcional `1/5`.
-- **Avisos periódicos de postura y mandíbula:** tarjeta negra de alto contraste + parpadeo silencioso de refresco completo cada `5 / 10 / 15` min (configurable desde el Portal Web).
-- **Pantalla anti-abandono (`¿TE RINDES YA?`):** pide confirmación antes de abandonar un bloque y registra los abandonos en estadísticas (rendirse resta vitalidad al Bonsái).
+- **Tareas con asignatura y toggle en placa:** etiqueta cada tarea con su asignatura (`[SUBJ]`, hasta 8 caracteres UTF-8) y meta de pomodoros (`0..20`), y márcala hecha/pendiente directamente con **`L`** en *Tareas*.
+- **Avisos de postura y alerta visual de fin de bloque:** tarjeta silenciosa de postura/mandíbula cada `5 / 10 / 15` min, más un **doble flash invertido breve** al completar foco o descanso.
+- **Pantalla anti-abandono (`¿TE RINDES YA?`):** protege tus bloques Pomodoro (y Flowtime ≥ 5 min); `1x` o `2x` vuelven de forma segura a estudiar, y solo **`L`** confirma abandonar (resta vitalidad al Bonsái).
 
-### Recompensa de descanso sin móvil
-- **Bonsái pixel-art evolutivo:** gana XP a través de 5 fases (*Semilla → Brote → Bonsái → Floración → Jardín Zen*).
-- **Reto Mental Express + Caja Sorpresa:** al completar un bloque se desbloquea durante el descanso un reto de 3 rondas (*Cálculo, Secuencia lógica, Reto final*) y una Caja Sorpresa con **12 medallas coleccionables pixel-art** (*Común, Raro, Épico*). Solo jugable durante los descansos para no distraerte nunca.
+### Descansos tranquilos y Bonsái pasivo
+- **Bonsái 100% pasivo por temporadas:** crece en silencio con tus sesiones y racha, **sin minijuegos ni distracciones**. Recorre 5 fases (*Semilla → Brote → Bonsái → Floración → Jardín Zen*) con corazones de vitalidad (`0..3`). Al alcanzar **`700 XP`**, pulsa **`L`** en la vista del Bonsái para replantar un nuevo árbol en tu invernadero y rotar especie (**Pino → Cerezo → Arce**).
+- **Descansos con *Pausa Zen*:** cada descanso muestra el temporizador junto a una frase tranquila. Pulsa **`1x`** para abrir la **Pausa Zen** guiada en 3 pasos (**Respiración 4-4-4 → Vista 20-20-20 → Cuello y mandíbula**), o **`L`** para saltar el descanso.
 
-### Ultrabajo consumo, calendario y portal offline
-- **Modo *Fin de jornada* (hibernación real) y racha flexible:** manual o automático tras 2 horas sin uso; congela un resumen limpio con tu Bonsái y entra en ***deep sleep* indefinido (~20 µA)** hasta volver a pulsar `PRG`. Incluye margen de días libres (`0 / 1 / 2` días) para no perder la racha por descansar.
-- **Tipografía 1-bit optimizada para e-Ink:** fuentes bitmap proporcionales **Verdana 10 pt y 12 pt** con *hinting* monocromo nativo y UTF-8 español completo en un framebuffer exacto de **3.904 bytes**.
-- **Sincronización con Apple Calendar (`.ics` / `webcal://`):** descarga tus exámenes y entregas desde iCloud en ~4 s de Wi-Fi (cada madrugada a las 04:00 AM o manualmente con **`3x`**).
-- **Portal Web Local con QR escaneable:** servidor HTTP embebido sin nube ni dependencias externas para gestionar perfiles, tareas, entregas, frases, exportación CSV y backup JSON.
+### Interfaz *paper-first* para e-Ink y ultrabajo consumo
+- **Diseño nativo 1-bit *paper-first*:** selección con **fondo blanco, doble borde y barra lateral negra de 4 px** más texto `UI_BOLD` negro (mínimo *ghosting* y cero *ink bleed*). Todo texto blanco sobre negro usa `UI_BOLD` en un framebuffer de **3.904 bytes** con fuentes proporcionales UTF-8 para español.
+- **Modo *Fin de jornada* (hibernación real) y racha flexible:** manual o automático tras el tiempo de inactividad (persistido en RTC durante *deep sleep*); muestra un resumen congelado con tu Bonsái, próxima entrega y la línea **`Mañana: ...`** (primera tarea pendiente) antes de entrar en ***deep sleep* indefinido (~20 µA)**. Incluye margen de días libres (`0 / 1 / 2`).
+- **Sincronización con Apple Calendar (`.ics` / `webcal://`):** descarga en streaming sobre **TLS verificado (`esp_crt_bundle_attach`)** con **filtro por palabras clave** (`ical_filter_keywords`), expansión **`RRULE:FREQ=WEEKLY`** (`INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`) y conversión UTC → CET/CEST.
+
+### Portal Web Local y seguridad
+- **AP `FocusPaper-Setup` protegido:** genera una **clave WPA2 aleatoria** visible en pantalla, **portal cautivo DNS** y **doble QR** (pulsa **`1x`** para alternar entre **QR Wi-Fi** y **QR Portal**).
+- **API HTTP offline endurecida:** secretos redactados en `GET /api/state` (`wifi_password_set`, `ical_url` enmascarada), protección CSRF (`X-FocusPaper: 1` o verificación JSON mismo origen), cabeceras de seguridad (`CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`), validación estricta de longitudes/rangos/JSON y límite de tamaño (`413`).
+- **Resumen por asignatura, CSV y backup JSON:** gestiona perfiles, tareas (`[SUBJ]` y meta), entregas, frases y filtro `.ics`; consulta la **tabla resumen por asignatura**; exporta **CSV con BOM UTF-8** (con neutralización de fórmulas CWE-1236) y exporta/restaura **backups JSON validados** (`POST /api/backup` sin sobrescribir claves si se omiten).
 
 ---
 
 ## Controles de 1 solo botón (`PRG` · GPIO 0)
 
-Regla universal en todas las pantallas:
-
 | Gesto | Acción |
 | :---: | :--- |
-| **`1x`** *(un pulso)* | Navegar / bajar / cambiar valor / pausar |
-| **`L`** *(pulso alargado · 0.75 s)* | Entrar / confirmar / empezar / completar tarea |
-| **`2x`** *(doble clic)* | **Siempre salir / volver atrás** (activa anti-abandono en enfoque) |
-| **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`)** desde *Inicio* o *Exámenes* |
+| **`1x`** *(un pulso)* | Navegar / cambiar valor · Pausar (*Foco/Flowtime*) · Abrir **Pausa Zen** (*Descanso*) · Alternar **QR Wi-Fi ↔ Portal** (*Portal Web AP*) · Volver seguro (*Anti-abandono*) · Inofensivo en *Pausa* |
+| **`L`** *(pulso largo · 0.75 s)* | Entrar / confirmar / empezar · **Marcar tarea hecha** (*Tareas*) · Reanudar (*Pausa*) · Saltar descanso (*Descanso*) · Confirmar abandono (*Anti-abandono*) · Replantar Bonsái con `700 XP` (*Bonsái*) |
+| **`2x`** *(doble clic)* | **Volver / salir** (*Más opciones → Principal → Inicio*) · Anti-abandono (*Foco / Flowtime ≥ 5 m*) · Volver seguro (*Anti-abandono*) |
+| **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`)** desde *Inicio*, *Entregas* o *Fin de jornada* |
 
 ---
 
@@ -118,8 +114,9 @@ Regla universal en todas las pantallas:
 Requisitos: `clang++` y `SDL2` (`brew install sdl2`).
 
 ```bash
-make run     # Compila y lanza el simulador 250x122 (escala 3x) + servidor web local
-make test    # Ejecuta la suite de tests unitarios
+make run        # Compila y lanza el simulador 250x122 (escala 3x) + servidor web local
+make test       # Ejecuta la suite de tests unitarios
+make test-asan  # Ejecuta los tests con AddressSanitizer + UndefinedBehaviorSanitizer
 ```
 
 | Atajo | Acción |
@@ -134,24 +131,24 @@ make test    # Ejecuta la suite de tests unitarios
 
 ## Flashear en Heltec Wireless Paper
 
-1. Copia `data/config.example.json` a `data/config.json` (o configúralo después desde el Portal Web en modo AP `FocusPaper-Setup`).
+1. Copia `data/config.example.json` a `data/config.json` (o configúralo después desde el AP protegido `FocusPaper-Setup`).
 2. Instala [PlatformIO](https://platformio.org/) (`brew install platformio` o extensión de VS Code).
-3. Conecta la placa por USB-C *(si está en deep sleep, mantén pulsado `PRG` al conectar)* y flashea el firmware y el sistema de archivos:
+3. Conecta la placa por USB-C *(si está en deep sleep, mantén pulsado `PRG` al conectar)* y flashea **firmware y sistema de archivos LittleFS**:
 
 ```bash
 pio run -e heltec_wp_v12 -t upload
 pio run -e heltec_wp_v12 -t uploadfs
 ```
 
-> **Nota:** Si tu placa es revisión de hardware V1.1, usa `-e heltec_wp_v11`.
+> **Importante:** Al usar **`LittleFS.begin(false)`** (evita formateos silenciosos ante fallos transitorios) y escritura atómica (`.tmp` + `flush` + `rename`), ejecutar **`pio run -e heltec_wp_v12 -t uploadfs` es obligatorio en el primer flasheo**. Para placas revisión V1.1, usa `-e heltec_wp_v11`.
 
 ### Pinout de hardware (`src/config_pins.h`)
 
 | Subsistema | Pines | Notas |
 | :--- | :--- | :--- |
-| **e-Paper 2.13" (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (activo en LOW) |
-| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0` |
-| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído solo con Wi-Fi apagado |
+| **e-Paper 2.13" (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (activo en LOW), `gpio_hold` en *deep sleep* |
+| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0`, debounce de 35 ms |
+| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído solo con Wi-Fi apagado (`ARDUINO_USB_CDC_ON_BOOT=0` libera GPIO19/20; logs por UART0 CP2102) |
 
 ---
 
@@ -159,13 +156,13 @@ pio run -e heltec_wp_v12 -t uploadfs
 
 ```text
 ├── src/
-│   ├── core/        # Máquina de estados, Pomodoro/Flowtime/Bonsái, storage, parser .ics
-│   ├── ui/          # Framebuffer 1-bit (3.904 B), fuentes e-Ink, pixel art, generador QR
-│   ├── web/         # API HTTP JSON offline y Portal Web embebido
+│   ├── core/        # Máquina de estados, Pomodoro/Flowtime/Bonsái, LittleFS, JSON y parser .ics
+│   ├── ui/          # Framebuffer 1-bit (3.904 B), render paper-first, fuentes e-Ink, pixel art, QR
+│   ├── web/         # API HTTP JSON endurecida y Portal Web offline embebido
 │   └── hal/         # Interfaz de abstracción de plataforma (IPlatformHAL)
 ├── platform/
-│   ├── esp32s3_heltec/  # Driver Heltec Wireless Paper y deep sleep
-│   └── native_sim/      # Simulador nativo macOS SDL2 + servidor HTTP local
+│   ├── esp32s3_heltec/  # Driver Heltec Wireless Paper, deep sleep, AP cautivo y TLS verificado
+│   └── native_sim/      # Simulador nativo macOS SDL2 + servidor HTTP local endurecido
 ├── data/            # Configuración por defecto, tareas, entregas y frases (LittleFS)
-└── tests/           # Suite de tests unitarios (make test)
+└── tests/           # Suite de tests unitarios (make test / make test-asan)
 ```

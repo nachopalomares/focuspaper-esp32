@@ -307,6 +307,8 @@ void set_spi_pins_low_power() {
 Esp32HeltecPlatform::Esp32HeltecPlatform() = default;
 
 void Esp32HeltecPlatform::begin() {
+    Serial.begin(115200);
+
     // 0. Release deep-sleep GPIO holds before touching Vext / ADC_CTRL
     gpio_hold_dis(static_cast<gpio_num_t>(Pins::VEXT_PWR));
     gpio_hold_dis(static_cast<gpio_num_t>(Pins::ADC_CTRL));
