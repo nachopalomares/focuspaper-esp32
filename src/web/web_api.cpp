@@ -296,6 +296,11 @@ HttpResponse handle_request(AppController& app,
         return {200, "application/json; charset=utf-8", "{\"ok\":true}"};
     }
 
+    if (method == "POST" && path == "/api/ota") {
+        return {501, "application/json; charset=utf-8",
+                "{\"ok\":false,\"error\":\"OTA solo disponible en la placa ESP32-S3\"}"};
+    }
+
     if (method == "POST" && path == "/api/action") {
         TinyJson::Reader r(body);
         std::string action;

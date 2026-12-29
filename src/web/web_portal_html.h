@@ -199,6 +199,15 @@ td.num,th.num{text-align:right}
           </select>
         </label>
         <label>Hora sync nocturna (0-23h)<input type="number" id="nightlyHour" min="0" max="23"></label>
+        <label>Auto-sync diurno (08–23h)
+          <select id="autoSyncHours">
+            <option value="0">Solo nocturna</option>
+            <option value="2">Cada 2 horas</option>
+            <option value="3">Cada 3 horas (recomendado)</option>
+            <option value="4">Cada 4 horas</option>
+            <option value="6">Cada 6 horas</option>
+          </select>
+        </label>
         <label>Wi-Fi SSID (para NTP y Calendario)<input id="wifiSsid" maxlength="32" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Tu red Wi-Fi"></label>
         <label>Wi-Fi Contraseña
           <div class="pw-wrap">
@@ -227,6 +236,14 @@ td.num,th.num{text-align:right}
         <input type="file" id="backupFile" accept="application/json,.json" class="hidden" onchange="restoreBackup(this)">
       </div>
       <div class="sub" style="margin-top:8px">El backup JSON omite la contraseña Wi-Fi y enmascara las URLs de calendario y Google Tasks por seguridad.</div>
+    </div>
+    <div class="card">
+      <h2>Actualización de firmware (OTA por Wi-Fi)</h2>
+      <div class="row">
+        <input type="file" id="otaFile" accept=".bin" style="flex:1;min-width:200px">
+        <button class="btn" id="otaBtn" onclick="uploadOta()">Subir firmware (.bin)</button>
+      </div>
+      <div class="sub" id="otaStatus" style="margin-top:8px">Sube .pio/build/heltec_wp_v12/firmware.bin (conserva tus datos en LittleFS).</div>
     </div>
   </section>
 </div>
@@ -324,6 +341,7 @@ function renderAll(){
   document.getElementById('autoHibMin').value=String(cfg.auto_hibernate_min??120);
   document.getElementById('nightlySync').value=String(!!cfg.nightly_sync_enabled);
   document.getElementById('nightlyHour').value=cfg.nightly_sync_hour??4;
+  document.getElementById('autoSyncHours').value=String(cfg.auto_sync_interval_hours??3);
   document.getElementById('wifiSsid').value=cfg.wifi_ssid||'';
   const pw=document.getElementById('wifiPass');
   pw.value='';
@@ -352,6 +370,7 @@ function renderAll(){
         ${subj?`<span class="pill">[${esc(subj)}]</span>`:''}
         <span class="${t.done?'done':''}">${esc(t.title)}</span>
         ${t.sync_id?'<span class="pill">Google</span>':''}
+        ${(t.done&&t.sync_id)?'<span class="pill">Sync pendiente</span>':''}
         ${pTxt?`<span class="pill">${pTxt}</span>`:''}
       </label>
       <button class="btn sec sm" onclick="S.tasks.splice(${i},1);saveTasks()">Borrar</button>
@@ -452,6 +471,7 @@ async function saveConfig(){
   const sg=parseInt(document.getElementById('streakGrace').value,10);
   const ah=parseInt(document.getElementById('autoHibMin').value,10);
   const nh=parseInt(document.getElementById('nightlyHour').value,10);
+  const ash=parseInt(document.getElementById('autoSyncHours').value,10);
   const payload={
     active_profile_idx:S.config.active_profile_idx??0,
     daily_goal_sessions:Number.isFinite(dg)?dg:6,
@@ -463,6 +483,7 @@ async function saveConfig(){
     auto_hibernate_min:Number.isFinite(ah)?ah:120,
     nightly_sync_enabled:document.getElementById('nightlySync').value==='true',
     nightly_sync_hour:(Number.isFinite(nh)&&nh>=0&&nh<=23)?nh:4,
+    auto_sync_interval_hours:(Number.isFinite(ash)&&ash>=0&&ash<=24)?ash:3,
     ical_filter_keywords:document.getElementById('icalFilter').value.trim(),
     wifi_ssid:document.getElementById('wifiSsid').value,
     profiles:S.config.profiles||[]
@@ -605,6 +626,47 @@ async function restoreBackup(inp){
   }catch(e){
     toast('Error al restaurar backup: '+e.message,true);
   }
+}
+function uploadOta(){
+  const inp=document.getElementById('otaFile');
+  const status=document.getElementById('otaStatus');
+  const btn=document.getElementById('otaBtn');
+  const f=inp.files&&inp.files[0];
+  if(!f){toast('Selecciona un archivo .bin primero',true);return;}
+  if(!f.name.toLowerCase().endsWith('.bin')){toast('El archivo debe ser .bin',true);return;}
+  if(!confirm('¿Subir "'+f.name+'" ('+Math.round(f.size/1024)+' KB)? La placa se reiniciará al terminar.'))return;
+  btn.disabled=true;
+  status.textContent='Subiendo firmware: 0%...';
+  const fd=new FormData();
+  fd.append('firmware',f,f.name);
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/ota',true);
+  xhr.setRequestHeader('X-FocusPaper','1');
+  xhr.upload.onprogress=e=>{
+    if(e.lengthComputable){
+      const pct=Math.min(100,Math.round((e.loaded/e.total)*100));
+      status.textContent='Subiendo firmware: '+pct+'%...';
+    }
+  };
+  xhr.onload=()=>{
+    btn.disabled=false;
+    let data={};try{data=JSON.parse(xhr.responseText||'{}');}catch(_){}
+    if(xhr.status>=200&&xhr.status<300&&data.ok){
+      status.textContent='Actualización completa. Reiniciando FocusPaper...';
+      toast('OTA completada, reiniciando');
+      inp.value='';
+    }else{
+      const msg=data.error||('Error HTTP '+xhr.status);
+      status.textContent='Error OTA: '+msg;
+      toast('Error OTA: '+msg,true);
+    }
+  };
+  xhr.onerror=()=>{
+    btn.disabled=false;
+    status.textContent='Error de conexión durante la subida OTA.';
+    toast('Error de conexión OTA',true);
+  };
+  xhr.send(fd);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!['INPUT','SELECT','TEXTAREA'].includes((document.activeElement||{}).tagName))loadAll();});
 loadAll();

@@ -65,9 +65,10 @@ struct AppConfig {
     int auto_hibernate_min = 120;    // Auto-hibernate after inactivity on IDLE (0 = off)
     QuoteMode quote_mode = QuoteMode::AUTO;
 
-    // Nightly ~4s Wi-Fi sync (NTP clock + optional Apple iCloud .ics calendar)
+    // Nightly ~4s Wi-Fi sync (NTP clock + optional Apple iCloud .ics calendar) + daytime auto-sync
     bool nightly_sync_enabled = true;
     int nightly_sync_hour = 4;       // 04:00 AM
+    int auto_sync_interval_hours = 3;// 0 = nightly only, 1..24 = periodic sync during 08:00-22:59
     std::string ical_url;            // webcal:// or https:// iCloud public calendar (.ics)
     std::string ical_filter_keywords;// Optional CSV keywords to filter calendar events (max 200 chars)
     std::string tasks_sync_url;      // Optional Google Apps Script HTTPS URL for Google Tasks sync (secret)
@@ -145,6 +146,7 @@ struct SessionState {
     ScreenMode bonsai_return_screen = ScreenMode::MENU;
     int partial_refresh_count = 0;
     uint32_t last_nightly_sync_day_key = 0;
+    uint64_t last_auto_sync_epoch = 0;
     uint64_t last_tick_epoch = 0;
     uint64_t last_activity_epoch = 0; // Persisted in RTC so auto-hibernate & menu timeout survive deep sleep
     uint64_t web_started_epoch = 0;

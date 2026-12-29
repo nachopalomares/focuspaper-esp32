@@ -13,7 +13,7 @@ constexpr size_t MAX_WIFI_PASS_LEN   = 64;
 constexpr size_t MAX_ICAL_URL_LEN    = 512;
 constexpr size_t MAX_ICAL_FILTER_LEN = 200;
 constexpr size_t MAX_TASKS_SYNC_URL_LEN = 512;
-constexpr size_t MAX_SYNC_ID_LEN        = 64;
+constexpr size_t MAX_SYNC_ID_LEN        = 128;
 constexpr size_t MAX_NAME_LEN        = 64;
 constexpr size_t MAX_TITLE_LEN       = 120;
 constexpr size_t MAX_SUBJECT_CHARS   = 8;
@@ -153,6 +153,8 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
             if (!r.read_bool(parsed.nightly_sync_enabled)) return false;
         } else if (key == "nightly_sync_hour") {
             if (!r.read_int(parsed.nightly_sync_hour)) return false;
+        } else if (key == "auto_sync_interval_hours") {
+            if (!r.read_int(parsed.auto_sync_interval_hours)) return false;
         } else if (key == "ical_url") {
             if (!r.read_string(parsed.ical_url)) return false;
             has_ical_url = true;
@@ -271,6 +273,8 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
     if (parsed.auto_hibernate_min < 0) parsed.auto_hibernate_min = 0;
     if (parsed.auto_hibernate_min > 1440) parsed.auto_hibernate_min = 1440;
     if (parsed.nightly_sync_hour < 0 || parsed.nightly_sync_hour > 23) parsed.nightly_sync_hour = 4;
+    if (parsed.auto_sync_interval_hours < 0) parsed.auto_sync_interval_hours = 0;
+    if (parsed.auto_sync_interval_hours > 24) parsed.auto_sync_interval_hours = 24;
 
     cfg = parsed;
     return true;
@@ -289,6 +293,7 @@ std::string serialize_config_common(const AppConfig& cfg, bool redacted) {
     os << "  \"quote_mode\": " << static_cast<int>(cfg.quote_mode) << ",\n";
     os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
     os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
+    os << "  \"auto_sync_interval_hours\": " << cfg.auto_sync_interval_hours << ",\n";
     os << "  \"ical_filter_keywords\": \"" << TinyJson::escape(cfg.ical_filter_keywords) << "\",\n";
     if (redacted) {
         os << "  \"tasks_sync_url\": \"" << TinyJson::escape(mask_url_host_prefix(cfg.tasks_sync_url)) << "\",\n";
@@ -336,6 +341,7 @@ AppConfig default_config() {
     cfg.quote_mode = QuoteMode::AUTO;
     cfg.nightly_sync_enabled = true;
     cfg.nightly_sync_hour = 4;
+    cfg.auto_sync_interval_hours = 3;
     return cfg;
 }
 

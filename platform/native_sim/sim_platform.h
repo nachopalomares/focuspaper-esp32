@@ -44,6 +44,7 @@ public:
                           const std::string& ical_url,
                           std::string& out_ics_payload,
                           const std::string& tasks_sync_url,
+                          const std::vector<std::string>& completed_sync_ids,
                           std::string& out_tasks_json) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 

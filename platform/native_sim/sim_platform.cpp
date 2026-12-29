@@ -206,6 +206,7 @@ bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::stri
                                    const std::string& ical_url,
                                    std::string& out_ics_payload,
                                    const std::string& tasks_sync_url,
+                                   const std::vector<std::string>& completed_sync_ids,
                                    std::string& out_tasks_json) {
     out_ics_payload.clear();
     out_tasks_json.clear();
@@ -256,7 +257,8 @@ bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::stri
         std::cout << "[SIM] Sync nocturna simulada: hora NTP sincronizada\n";
     }
     if (!tasks_sync_url.empty()) {
-        std::cout << "[SIM] Google Tasks sync omitida en simulador local (usa la placa ESP32-S3 para HTTPS)\n";
+        std::cout << "[SIM] Google Tasks sync omitida en simulador local (usa la placa ESP32-S3 para HTTPS; completadas pendientes: "
+                  << completed_sync_ids.size() << ")\n";
     }
     last_event_ms_ = SDL_GetTicks();
     return ok;
@@ -538,6 +540,7 @@ void SimPlatform::render_window(const AppController& app) {
 
     // Telemetry & shortcuts footer
     const char* mode_str = (power_hint_ == PowerHint::WIFI_PORTAL) ? "WI-FI WEB (~110mA)"
+                         : (power_hint_ == PowerHint::LIGHT_SLEEP) ? "LIGHT SLEEP (~1mA)"
                                                                    : "DEEP SLEEP (~20uA)";
     DateTime sim_dt = get_datetime();
     char line1[160];

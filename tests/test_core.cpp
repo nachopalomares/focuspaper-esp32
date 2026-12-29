@@ -54,12 +54,15 @@ public:
         return {web_on, true, "FocusPaper-Setup", "testpass", "192.168.4.1", "http://192.168.4.1"};
     }
     std::string tasks_response;
+    std::vector<std::string> last_completed_sync_ids;
 
     bool run_nightly_sync(const std::string&, const std::string&,
                           const std::string& ical_url, std::string& out_ics,
                           const std::string& tasks_sync_url,
+                          const std::vector<std::string>& completed_sync_ids,
                           std::string& out_tasks) override {
         nightly_syncs++;
+        last_completed_sync_ids = completed_sync_ids;
         out_tasks.clear();
         if (!sync_should_succeed) return false;
         if (!tasks_sync_url.empty()) out_tasks = tasks_response;
@@ -777,6 +780,100 @@ int main() {
         assert(resp.status_code == 200);
         assert(t_app.state().web_started_epoch == start_ep + 120);
         t_app.toggle_web_portal();
+    }
+
+    // 27. Bidirectional Google Tasks sync, daytime auto-sync, Light Sleep hints & /api/ota fallback
+    {
+        // URL encoder & 100-char listId:taskId round-trip in Storage
+        assert(TaskSyncParser::url_encode("list1:task 2") == "list1%3Atask%202");
+        std::string long_id = std::string(48, 'L') + ":" + std::string(51, 'T'); // 100 chars
+        assert(long_id.size() == 100);
+        std::vector<TaskItem> long_rt = {{1, "Tarea larga", false, 0, "SCD", 0, long_id}};
+        std::vector<TaskItem> long_loaded;
+        assert(Storage::deserialize_tasks(Storage::serialize_tasks(long_rt), long_loaded));
+        assert(long_loaded.size() == 1 && long_loaded[0].sync_id == long_id);
+
+        // Storage round-trip for auto_sync_interval_hours
+        AppConfig acfg = Storage::default_config();
+        assert(acfg.auto_sync_interval_hours == 3);
+        acfg.auto_sync_interval_hours = 2;
+        AppConfig acfg_loaded = Storage::default_config();
+        assert(Storage::deserialize_config(Storage::serialize_config(acfg), acfg_loaded));
+        assert(acfg_loaded.auto_sync_interval_hours == 2);
+
+        // Bidirectional sync sends completed synced IDs and removes them when omitted by server
+        MockHAL b_hal;
+        b_hal.epoch = 1765735200ULL;
+        b_hal.dt = {2026, 12, 14, 14, 0, 0, 0};
+        AppController b_app(b_hal);
+        b_app.init(false);
+        AppConfig bc = b_app.config();
+        bc.wifi_ssid = "Home";
+        bc.tasks_sync_url = "https://script.google.com/macros/s/TEST/exec?key=123";
+        bc.auto_sync_interval_hours = 3;
+        bc.nightly_sync_enabled = false;
+        b_app.update_config(bc);
+        b_app.update_tasks({
+            {1, "Terminada en placa", true, 2, "SCD", 2, "list1:task1"},
+            {2, "Sigue abierta", false, 1, "DBA", 3, "list1:task2"},
+            {3, "Manual local", false, 0, "GEN", 1, ""}
+        });
+        b_hal.tasks_response = "{\"results\":[{\"id\":\"list1:task2\",\"content\":\"Sigue abierta\",\"labels\":[\"DBA\"],\"checked\":false,\"priority\":1}]}";
+        assert(b_app.trigger_sync_now());
+        assert(b_hal.last_completed_sync_ids.size() == 1 && b_hal.last_completed_sync_ids[0] == "list1:task1");
+        bool saw_t1 = false, saw_t2 = false, saw_manual = false;
+        for (const auto& t : b_app.tasks()) {
+            if (t.sync_id == "list1:task1") saw_t1 = true;
+            if (t.sync_id == "list1:task2") {
+                saw_t2 = true;
+                assert(t.completed_pomodoros == 1 && t.target_pomodoros == 3);
+            }
+            if (t.title == "Manual local" && t.sync_id.empty()) saw_manual = true;
+        }
+        assert(!saw_t1 && saw_t2 && saw_manual);
+
+        // Daytime periodic auto-sync fires in IDLE and HIBERNATE after interval, NOT at 02:00
+        int syncs_before = b_hal.nightly_syncs;
+        b_hal.epoch += 3 * 3600 + 10;
+        b_hal.dt.hour = 17;
+        b_app.tick();
+        assert(b_hal.nightly_syncs == syncs_before + 1);
+
+        b_app.enter_hibernate();
+        b_hal.epoch += 3 * 3600 + 10;
+        b_hal.dt.hour = 20;
+        b_app.tick();
+        assert(b_hal.nightly_syncs == syncs_before + 2);
+
+        b_hal.epoch += 6 * 3600;
+        b_hal.dt.hour = 2;
+        b_hal.dt.minute = 0;
+        b_hal.dt.second = 0;
+        b_app.tick();
+        assert(b_hal.nightly_syncs == syncs_before + 2); // No daytime sync at 02:00
+        assert(b_app.seconds_until_next_auto_sync() == 6 * 3600); // Next at 08:00
+
+        // PowerHint: DEEP_SLEEP in IDLE/HIBERNATE, LIGHT_SLEEP in active/menu, WIFI_PORTAL in WEB_CONFIG
+        assert(b_app.recommended_power_hint() == PowerHint::DEEP_SLEEP); // HIBERNATE
+        b_app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // IDLE
+        assert(b_app.recommended_power_hint() == PowerHint::DEEP_SLEEP);
+        b_app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // MENU
+        assert(b_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        b_app.mutable_state().screen = ScreenMode::TASKS;
+        assert(b_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        b_app.start_focus();
+        assert(b_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        b_app.toggle_pause();
+        assert(b_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        b_app.start_flowtime(0);
+        assert(b_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        b_app.toggle_web_portal();
+        assert(b_app.recommended_power_hint() == PowerHint::WIFI_PORTAL);
+
+        // /api/ota fallback returns 501 in native router
+        auto ota_resp = WebApi::handle_request(b_app, "POST", "/api/ota", "");
+        assert(ota_resp.status_code == 501);
+        b_app.toggle_web_portal();
     }
 
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";

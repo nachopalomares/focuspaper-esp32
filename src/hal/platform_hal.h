@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Heltec Wireless Paper has 1 programmable physical button (PRG, GPIO 0)
 enum class ButtonId : uint8_t {
@@ -62,7 +63,8 @@ struct NetworkInfo {
 };
 
 enum class PowerHint : uint8_t {
-    DEEP_SLEEP,      // ~20 uA on Heltec Wireless Paper
+    DEEP_SLEEP,      // ~20 uA on Heltec Wireless Paper (IDLE / HIBERNATE)
+    LIGHT_SLEEP,     // ~1 mA on Heltec Wireless Paper (instant wakeup in active sessions / menus)
     ACTIVE_RENDER,   // ~40 mA brief wakeup for e-Paper refresh
     WIFI_PORTAL      // ~110 mA local HTTP config portal active
 };
@@ -89,12 +91,13 @@ public:
     virtual void stop_web_portal() = 0;
     virtual NetworkInfo get_network_info() = 0;
 
-    // Brief (~4s) Wi-Fi sync: NTP clock + optional iCloud .ics calendar + optional Google Tasks URL
+    // Brief (~4s) Wi-Fi sync: NTP clock + optional iCloud .ics calendar + optional bidirectional Google Tasks
     virtual bool run_nightly_sync(const std::string& wifi_ssid,
                                   const std::string& wifi_pass,
                                   const std::string& ical_url,
                                   std::string& out_ics_payload,
                                   const std::string& tasks_sync_url,
+                                  const std::vector<std::string>& completed_sync_ids,
                                   std::string& out_tasks_json) = 0;
 
     // Power & deep sleep scheduling

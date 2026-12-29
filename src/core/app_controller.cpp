@@ -32,6 +32,7 @@ void AppController::init(bool restored_from_deep_sleep) {
         state_.last_tick_epoch = now;
         state_.last_activity_epoch = now;
         state_.last_idle_refresh_epoch = now;
+        state_.last_auto_sync_epoch = now;
         state_.last_rendered_minute = datetime_.minute;
         state_.partial_refresh_count = 0;
         pick_quote_for_tone(false);
@@ -42,6 +43,7 @@ void AppController::init(bool restored_from_deep_sleep) {
             state_.last_tick_epoch = now;
             state_.last_activity_epoch = now;
             state_.last_idle_refresh_epoch = now;
+            state_.last_auto_sync_epoch = now;
             state_.last_rendered_minute = datetime_.minute;
             mark_dirty(true);
         }
@@ -808,12 +810,20 @@ void AppController::touch_web_activity() {
 bool AppController::trigger_sync_now() {
     std::string ics_raw;
     std::string tasks_raw;
+    std::vector<std::string> completed_sync_ids;
+    for (const auto& t : tasks_) {
+        if (!t.sync_id.empty() && t.done) {
+            completed_sync_ids.push_back(t.sync_id);
+        }
+    }
     bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
                                     config_.ical_url, ics_raw,
-                                    config_.tasks_sync_url, tasks_raw);
+                                    config_.tasks_sync_url, completed_sync_ids,
+                                    tasks_raw);
     datetime_ = hal_.get_datetime();
     if (ok) {
         state_.last_nightly_sync_day_key = datetime_.day_key();
+        state_.last_auto_sync_epoch = hal_.get_epoch_seconds();
     }
 
     if (ok && !ics_raw.empty()) {
@@ -983,12 +993,31 @@ void AppController::tick() {
 }
 
 void AppController::maybe_run_nightly_sync() {
-    if (!config_.nightly_sync_enabled) return;
     if (datetime_.year < 2020) return;
-    uint32_t today = datetime_.day_key();
-    if (state_.last_nightly_sync_day_key == today) return;
-    if (datetime_.hour >= config_.nightly_sync_hour) {
-        trigger_sync_now();
+
+    if (config_.nightly_sync_enabled) {
+        uint32_t today = datetime_.day_key();
+        if (state_.last_nightly_sync_day_key != today && datetime_.hour >= config_.nightly_sync_hour) {
+            trigger_sync_now();
+            return;
+        }
+    }
+
+    if (config_.auto_sync_interval_hours > 0 && !config_.wifi_ssid.empty() &&
+        datetime_.hour >= 8 && datetime_.hour < 23) {
+        uint64_t now_ep = hal_.get_epoch_seconds();
+        uint64_t interval_sec = static_cast<uint64_t>(config_.auto_sync_interval_hours) * 3600ULL;
+        if (state_.last_auto_sync_epoch == 0) {
+            state_.last_auto_sync_epoch = now_ep;
+        } else if (now_ep >= state_.last_auto_sync_epoch + interval_sec) {
+            bool ok = trigger_sync_now();
+            if (!ok) {
+                uint64_t backoff = std::min<uint64_t>(interval_sec, 3600ULL);
+                state_.last_auto_sync_epoch = (now_ep + backoff > interval_sec)
+                    ? (now_ep + backoff - interval_sec)
+                    : 0ULL;
+            }
+        }
     }
 }
 
@@ -1408,10 +1437,18 @@ uint32_t AppController::recommended_sleep_seconds() const {
             int mod = state_.flow_elapsed_seconds % 60;
             return static_cast<uint32_t>(60 - mod);
         }
-        case ScreenMode::IDLE:
-            return static_cast<uint32_t>(std::max(1, config_.idle_refresh_min)) * 60U;
-        case ScreenMode::HIBERNATE:
-            return config_.nightly_sync_enabled ? seconds_until_nightly_sync() : 0U;
+        case ScreenMode::IDLE: {
+            uint32_t base = static_cast<uint32_t>(std::max(1, config_.idle_refresh_min)) * 60U;
+            uint32_t auto_s = seconds_until_next_auto_sync();
+            return (auto_s > 0 && auto_s < base) ? auto_s : base;
+        }
+        case ScreenMode::HIBERNATE: {
+            uint32_t night_s = config_.nightly_sync_enabled ? seconds_until_nightly_sync() : 0U;
+            uint32_t auto_s = seconds_until_next_auto_sync();
+            if (night_s == 0U) return auto_s;
+            if (auto_s == 0U) return night_s;
+            return std::min(night_s, auto_s);
+        }
         case ScreenMode::WEB_CONFIG:
             return 0;
         case ScreenMode::MENU:
@@ -1439,7 +1476,10 @@ uint32_t AppController::recommended_sleep_seconds() const {
 
 PowerHint AppController::recommended_power_hint() const {
     if (state_.screen == ScreenMode::WEB_CONFIG) return PowerHint::WIFI_PORTAL;
-    return PowerHint::DEEP_SLEEP;
+    if (state_.screen == ScreenMode::IDLE || state_.screen == ScreenMode::HIBERNATE) {
+        return PowerHint::DEEP_SLEEP;
+    }
+    return PowerHint::LIGHT_SLEEP;
 }
 
 // ============================================================================
@@ -1494,4 +1534,23 @@ uint32_t AppController::seconds_until_nightly_sync() const {
     int delta = target_sec - now_sec;
     if (delta <= 0) delta += 24 * 3600; // Next day
     return static_cast<uint32_t>(delta);
+}
+
+uint32_t AppController::seconds_until_next_auto_sync() const {
+    if (config_.auto_sync_interval_hours <= 0 || config_.wifi_ssid.empty()) return 0U;
+    uint64_t interval_sec = static_cast<uint64_t>(config_.auto_sync_interval_hours) * 3600ULL;
+    uint64_t now_ep = state_.last_tick_epoch;
+    uint64_t rem = 60ULL;
+    if (state_.last_auto_sync_epoch > 0 && now_ep >= state_.last_auto_sync_epoch) {
+        uint64_t target = state_.last_auto_sync_epoch + interval_sec;
+        rem = (target > now_ep) ? (target - now_ep) : 60ULL;
+    }
+    int now_sec_of_day = datetime_.hour * 3600 + datetime_.minute * 60 + datetime_.second;
+    if (now_sec_of_day >= 8 * 3600 && static_cast<uint64_t>(now_sec_of_day) + rem < 23ULL * 3600ULL) {
+        return static_cast<uint32_t>(rem);
+    }
+    if (now_sec_of_day < 8 * 3600) {
+        return static_cast<uint32_t>(8 * 3600 - now_sec_of_day);
+    }
+    return static_cast<uint32_t>((24 * 3600 - now_sec_of_day) + 8 * 3600);
 }

@@ -21,6 +21,8 @@ public:
     void poll_button_and_web(AppController& app);
     bool should_enter_deep_sleep(const AppController& app) const;
     void enter_deep_sleep(const SessionState& st);
+    bool should_enter_light_sleep(const AppController& app) const;
+    void enter_light_sleep(AppController& app);
 
     // IPlatformHAL overrides
     void display_flush(const uint8_t* framebuffer, bool full_refresh) override;
@@ -37,6 +39,7 @@ public:
                           const std::string& ical_url,
                           std::string& out_ics_payload,
                           const std::string& tasks_sync_url,
+                          const std::vector<std::string>& completed_sync_ids,
                           std::string& out_tasks_json) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 
@@ -55,6 +58,7 @@ private:
     bool epd_initialized_ = false;
     int epd_fastmode_ = -1; // -1=unset, 0=full(fastmodeOff), 1=partial(fastmodeOn)
     bool timer_wakeup_ = false;
+    bool last_wake_was_timer_ = false;
 };
 
 #endif // PLATFORM_SIMULATOR

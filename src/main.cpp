@@ -93,6 +93,8 @@ void loop() {
 
     if (g_platform.should_enter_deep_sleep(g_app)) {
         g_platform.enter_deep_sleep(g_app.state());
+    } else if (g_platform.should_enter_light_sleep(g_app)) {
+        g_platform.enter_light_sleep(g_app);
     }
     delay(5);
 }

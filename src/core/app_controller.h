@@ -78,6 +78,7 @@ public:
     const QuoteItem& active_quote() const;
     uint32_t recommended_sleep_seconds() const;
     uint32_t seconds_until_nightly_sync() const;
+    uint32_t seconds_until_next_auto_sync() const;
     PowerHint recommended_power_hint() const;
 
     bool needs_render() const { return state_.dirty; }

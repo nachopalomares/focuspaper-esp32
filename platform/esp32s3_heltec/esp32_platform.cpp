@@ -3,6 +3,8 @@
 #include "esp32_platform.h"
 #include "config_pins.h"
 #include "core/ics_parser.h"
+#include "core/json_tiny.h"
+#include "core/task_sync_parser.h"
 #include "web/web_api.h"
 #include "web/web_portal_html.h"
 
@@ -10,6 +12,7 @@
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <LittleFS.h>
+#include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <algorithm>
@@ -43,21 +46,24 @@ esp_err_t esp_crt_bundle_attach(void* conf);
 namespace {
 
 constexpr uint32_t RTC_MAGIC = 0xF0C52130u;
-constexpr uint32_t RTC_VERSION = 2u;
+constexpr uint32_t RTC_VERSION = 3u;
 
 constexpr size_t MAX_FILE_BYTES = 131072u;   // 128 KB cap for LittleFS reads/writes
 constexpr size_t MAX_POST_BYTES = 65536u;    // 64 KB cap for HTTP POST body
 constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics payload
 constexpr size_t MAX_TASKS_BYTES = 65536u;   // 64 KB streaming cap for Google Tasks JSON
+constexpr size_t MAX_OTA_BYTES  = 3145728u;  // 3 MB cap for OTA firmware image (fits 3.18 MB partition)
 constexpr uint32_t RTC_FB_MAGIC = 0xF0C5FB01u;
 
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
+constexpr float LOW_BATTERY_NO_OTA_V  = 3.55f;
 
 constexpr uint32_t LONG_MS = 750;
 constexpr uint32_t DOUBLE_MS = 250;
 constexpr uint32_t DEBOUNCE_MS = 25;
 constexpr uint32_t IDLE_AWAKE_GRACE_MS = 4000;
-constexpr uint32_t INTERACTIVE_AWAKE_GRACE_MS = 15000;
+constexpr uint32_t LIGHT_SLEEP_GRACE_MS = 1500;
+constexpr uint32_t PAUSED_DEEP_SLEEP_FALLBACK_MS = 300000; // 5 min idle on paused/confirm -> deep sleep
 
 constexpr const char* CSP_HEADER_VALUE =
     "default-src 'self'; script-src 'self' 'unsafe-inline'; "
@@ -337,6 +343,107 @@ void route_web_request() {
     }
 }
 
+// Browser OTA upload state
+bool g_ota_csrf_ok = false;
+bool g_ota_ok = false;
+bool g_ota_started = false;
+size_t g_ota_total = 0;
+int g_ota_status_code = 400;
+std::string g_ota_error;
+float g_ota_bat_v = 4.0f;
+
+void handle_ota_upload() {
+    HTTPUpload& upload = g_server.upload();
+    if (upload.status == UPLOAD_FILE_START) {
+        g_ota_csrf_ok = validate_post_csrf();
+        g_ota_ok = false;
+        g_ota_started = false;
+        g_ota_total = 0;
+        g_ota_status_code = 400;
+        g_ota_error.clear();
+
+        if (!g_ota_csrf_ok) {
+            g_ota_status_code = 403;
+            g_ota_error = "csrf rejected";
+            return;
+        }
+        if (g_ota_bat_v > 0.5f && g_ota_bat_v < LOW_BATTERY_NO_OTA_V) {
+            g_ota_status_code = 400;
+            g_ota_error = "Bateria baja para OTA (conecta USB-C)";
+            return;
+        }
+        if (g_web_app) g_web_app->touch_web_activity();
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+            g_ota_status_code = 500;
+            g_ota_error = "Update.begin fallo";
+            return;
+        }
+        g_ota_started = true;
+        Serial.printf("[OTA] Start file=%s\n", upload.filename.c_str());
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+        if (!g_ota_started || !g_ota_error.empty()) return;
+        if (g_web_app) g_web_app->touch_web_activity();
+        if (g_ota_total == 0 && upload.currentSize > 0) {
+            if (upload.buf[0] != 0xE9) {
+                Update.abort();
+                g_ota_started = false;
+                g_ota_status_code = 400;
+                g_ota_error = "Archivo .bin no valido (ESP32)";
+                return;
+            }
+        }
+        if (g_ota_total + upload.currentSize > MAX_OTA_BYTES) {
+            Update.abort();
+            g_ota_started = false;
+            g_ota_status_code = 413;
+            g_ota_error = "Firmware demasiado grande";
+            return;
+        }
+        size_t written = Update.write(upload.buf, upload.currentSize);
+        if (written != upload.currentSize) {
+            Update.abort();
+            g_ota_started = false;
+            g_ota_status_code = 500;
+            g_ota_error = "Error escribiendo flash";
+            return;
+        }
+        g_ota_total += written;
+    } else if (upload.status == UPLOAD_FILE_END) {
+        if (!g_ota_started || !g_ota_error.empty()) return;
+        if (g_ota_total > 0 && Update.end(true)) {
+            g_ota_ok = true;
+            g_ota_started = false;
+            Serial.printf("[OTA] OK bytes=%u\n", static_cast<unsigned>(g_ota_total));
+        } else {
+            Update.abort();
+            g_ota_started = false;
+            g_ota_status_code = 500;
+            g_ota_error = "Update.end fallo";
+        }
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        if (g_ota_started) {
+            Update.abort();
+            g_ota_started = false;
+        }
+        g_ota_status_code = 400;
+        if (g_ota_error.empty()) g_ota_error = "Subida abortada";
+    }
+}
+
+void handle_ota_finish() {
+    send_security_headers();
+    if (!g_ota_ok) {
+        std::string msg = g_ota_error.empty() ? "OTA fallida" : g_ota_error;
+        std::string body = "{\"ok\":false,\"error\":\"" + TinyJson::escape(msg) + "\"}";
+        g_server.send(g_ota_status_code, "application/json; charset=utf-8", body.c_str());
+        return;
+    }
+    g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true,\"rebooting\":true}");
+    delay(400);
+    Serial.flush();
+    ESP.restart();
+}
+
 struct IcsStreamCtx {
     std::string* out = nullptr;
     size_t max_bytes = MAX_ICS_BYTES;
@@ -519,8 +626,9 @@ void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_re
         g_prg.down_ms = post_ms;
         g_prg.long_fired = false;
         g_prg.ever_pressed_since_wake = true;
+        last_wake_was_timer_ = false;
     }
-    if (!timer_wakeup_ || g_prg.ever_pressed_since_wake) {
+    if (!last_wake_was_timer_ && (!timer_wakeup_ || g_prg.ever_pressed_since_wake)) {
         last_button_ms_ = post_ms;
     }
 }
@@ -659,6 +767,7 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
 
     // Gate Wi-Fi start on battery health to prevent brownout loops
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
+    g_ota_bat_v = cached_bat_v_;
     if (!is_battery_safe_for_wifi()) {
         Serial.printf("[PWR] Refusing Wi-Fi portal: low battery %.2fV\n", cached_bat_v_);
         return net_info_;
@@ -720,6 +829,7 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
     g_server.on("/connecttest.txt", handle_captive_redirect);
     g_server.on("/redirect", handle_captive_redirect);
 
+    g_server.on("/api/ota", HTTP_POST, handle_ota_finish, handle_ota_upload);
     g_server.onNotFound(route_web_request);
     g_server.begin();
     g_server_active = true;
@@ -752,6 +862,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                                            const std::string& ical_url,
                                            std::string& out_ics_payload,
                                            const std::string& tasks_sync_url,
+                                           const std::vector<std::string>& completed_sync_ids,
                                            std::string& out_tasks_json) {
     out_ics_payload.clear();
     out_tasks_json.clear();
@@ -843,13 +954,31 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         if (!tasks_sync_url.empty()) {
             tasks_ok = false;
             if (IcsParser::starts_with_ci(tasks_sync_url, "https://")) {
+                std::string req_url = tasks_sync_url;
+                std::string done_csv;
+                size_t done_sent = 0;
+                for (const auto& cid : completed_sync_ids) {
+                    if (done_sent >= 12) break;
+                    if (cid.empty()) continue;
+                    std::string enc = TaskSyncParser::url_encode(cid);
+                    size_t extra = (done_csv.empty() ? 6 : 1) + enc.size();
+                    if (req_url.size() + done_csv.size() + extra >= 1850) break;
+                    if (!done_csv.empty()) done_csv.push_back(',');
+                    done_csv += enc;
+                    done_sent++;
+                }
+                if (!done_csv.empty()) {
+                    req_url += (req_url.find('?') == std::string::npos) ? "?done=" : "&done=";
+                    req_url += done_csv;
+                }
+
                 IcsStreamCtx ctx;
                 ctx.out = &out_tasks_json;
                 ctx.max_bytes = MAX_TASKS_BYTES;
                 ctx.overflow = false;
 
                 auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
-                cfg->url = tasks_sync_url.c_str();
+                cfg->url = req_url.c_str();
                 cfg->event_handler = ics_http_event_handler;
                 cfg->user_data = &ctx;
                 cfg->crt_bundle_attach = esp_crt_bundle_attach;
@@ -865,10 +994,11 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                     esp_err_t err = esp_http_client_perform(client);
                     int status = esp_http_client_get_status_code(client);
                     esp_http_client_cleanup(client);
-                    Serial.printf("[SYNC] tasks err=%d status=%d bytes=%u overflow=%d\n",
+                    Serial.printf("[SYNC] tasks err=%d status=%d bytes=%u done_sent=%u overflow=%d\n",
                                   static_cast<int>(err),
                                   status,
                                   static_cast<unsigned>(out_tasks_json.size()),
+                                  static_cast<unsigned>(done_sent),
                                   ctx.overflow ? 1 : 0);
                     if (err == ESP_OK && status == 200 && !ctx.overflow) {
                         tasks_ok = true;
@@ -910,6 +1040,7 @@ void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
     if (queued_taps > 0) {
         uint32_t qnow = millis();
         g_prg.ever_pressed_since_wake = true;
+        last_wake_was_timer_ = false;
         last_button_ms_ = qnow;
         ScreenMode scr = app.state().screen;
         bool scrollable = (scr == ScreenMode::MENU ||
@@ -940,12 +1071,14 @@ void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
         g_prg.down_ms = now;
         g_prg.long_fired = false;
         g_prg.ever_pressed_since_wake = true;
+        last_wake_was_timer_ = false;
         last_button_ms_ = now;
     } else if (!pressed && g_prg.down) {
         g_prg.down = false;
         if (!g_prg.long_fired) {
             g_prg.clicks++;
             g_prg.release_ms = now;
+            last_wake_was_timer_ = false;
             last_button_ms_ = now;
         }
     }
@@ -972,25 +1105,68 @@ bool Esp32HeltecPlatform::should_enter_deep_sleep(const AppController& app) cons
     if (power_hint_ == PowerHint::WIFI_PORTAL || g_server_active) return false;
     if (app.needs_render()) return false;
     if (g_prg.down || g_prg.clicks > 0) return false;
-    // Skip idle grace delay on pure RTC timer wakeups so ~1-min Pomodoro ticks sleep immediately
-    if (timer_wakeup_ && !g_prg.ever_pressed_since_wake) return true;
-    uint32_t grace_ms = IDLE_AWAKE_GRACE_MS;
-    switch (app.state().screen) {
-        case ScreenMode::MENU:
-        case ScreenMode::TASKS:
-        case ScreenMode::DEADLINES:
-        case ScreenMode::POMODORO_EDIT:
-        case ScreenMode::STATS:
-        case ScreenMode::BONSAI_VIEW:
-        case ScreenMode::CONFIRM_ABANDON:
-        case ScreenMode::WARMUP_DONE:
-        case ScreenMode::ZEN_BREAK:
-            grace_ms = INTERACTIVE_AWAKE_GRACE_MS;
-            break;
-        default:
-            break;
+    if (power_hint_ == PowerHint::LIGHT_SLEEP) {
+        return next_wakeup_sec_ == 0 &&
+               (millis() - last_button_ms_) >= PAUSED_DEEP_SLEEP_FALLBACK_MS;
     }
-    return (millis() - last_button_ms_) >= grace_ms;
+    // Skip idle grace delay on pure RTC timer wakeups so idle/sync ticks sleep immediately
+    if (timer_wakeup_ && !g_prg.ever_pressed_since_wake) return true;
+    return (millis() - last_button_ms_) >= IDLE_AWAKE_GRACE_MS;
+}
+
+bool Esp32HeltecPlatform::should_enter_light_sleep(const AppController& app) const {
+    if (power_hint_ != PowerHint::LIGHT_SLEEP || g_server_active) return false;
+    if (app.needs_render()) return false;
+    if (g_prg.down || g_prg.clicks > 0) return false;
+    if (last_wake_was_timer_) return true;
+    return (millis() - last_button_ms_) >= LIGHT_SLEEP_GRACE_MS;
+}
+
+void Esp32HeltecPlatform::enter_light_sleep(AppController&) {
+    g_epd_busy = false;
+    detachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG));
+    if (digitalRead(Pins::BTN_PRG) == LOW) {
+        attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
+        last_wake_was_timer_ = false;
+        last_button_ms_ = millis();
+        return;
+    }
+
+    const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);
+    gpio_wakeup_enable(btn_gpio, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+
+    uint32_t sleep_s = (next_wakeup_sec_ > 0) ? next_wakeup_sec_ : 300U;
+    esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleep_s) * 1000000ULL);
+
+    Serial.flush();
+    esp_light_sleep_start();
+
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    gpio_wakeup_disable(btn_gpio);
+    attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
+
+    uint32_t now = millis();
+    if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+        last_wake_was_timer_ = false;
+        g_prg.ever_pressed_since_wake = true;
+        last_button_ms_ = now;
+        if (digitalRead(Pins::BTN_PRG) == LOW) {
+            g_prg.raw_down = true;
+            g_prg.down = true;
+            g_prg.last_edge_ms = now;
+            g_prg.down_ms = now;
+            g_prg.long_fired = false;
+        } else {
+            g_prg.raw_down = false;
+            g_prg.down = false;
+            g_prg.clicks = 1;
+            g_prg.release_ms = now;
+        }
+    } else {
+        last_wake_was_timer_ = true;
+    }
 }
 
 void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
