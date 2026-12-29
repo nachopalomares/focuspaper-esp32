@@ -102,8 +102,8 @@
 
 | Gesture | Action |
 | :---: | :--- |
-| **`1x`** *(short press)* | Navigate / scroll / cycle value · Pause (*Focus/Flowtime*) · Open **Zen Break** (*Break*) · Toggle **Wi-Fi ↔ Portal QR** (*AP Web Portal*) · Safe return (*Confirm Abandon*) · No-op in *Paused* |
-| **`L`** *(long press · 0.75 s)* | Enter / confirm / start · **Toggle task done** (*Tasks*) · Resume (*Paused*) · Skip break (*Break*) · Confirm abandon (*Confirm Abandon*) · Replant Bonsai at `700 XP` (*Bonsai*) |
+| **`1x`** *(short press)* | Navigate / scroll / cycle value · Pause / Resume (*Focus/Flowtime*) · Open **Zen Break** (*Break*) · Toggle **Wi-Fi ↔ Portal QR** (*AP Web Portal*) · Safe return (*Confirm Abandon*) |
+| **`L`** *(long press · 0.75 s)* | Enter / confirm / start · **Toggle task done** (*Tasks*) · Skip break (*Break*) · Confirm abandon (*Confirm Abandon*) · Replant Bonsai at `700 XP` (*Bonsai*) |
 | **`2x`** *(double click)* | **Back / exit** (*More → Primary → Home*) · Anti-abandon prompt (*Focus / Flowtime ≥ 5 m*) · Safe return (*Confirm Abandon*) |
 | **`3x`** *(triple click)* | Sync **Apple Calendar (`.ics`)** from *Home*, *Deadlines*, or *End of Day* |
 | **`4x`** *(quad click)* | Open **Local Web Portal (Wi-Fi)** directly from *Menu* |

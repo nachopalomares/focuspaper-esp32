@@ -352,19 +352,17 @@ int main() {
         assert(c_app.stats().total_sessions == 0);
     }
 
-    // 15. Safe POMODORO_PAUSED (1x harmless), Flowtime >=5m confirm & <5m no reward, POMODORO_EDIT saves on exit
+    // 15. POMODORO_PAUSED resumes on 1x without changing progress/profile, Flowtime >=5m confirm & <5m no reward, POMODORO_EDIT saves on exit
     {
         app.start_focus();
         int rem_before = app.state().remaining_seconds;
         int prof_before = app.config().active_profile_idx;
         app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // PAUSE
         assert(app.state().screen == ScreenMode::POMODORO_PAUSED);
-        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // Harmless!
-        assert(app.state().screen == ScreenMode::POMODORO_PAUSED);
+        app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // Resume on 1x
+        assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
         assert(app.state().remaining_seconds == rem_before);
         assert(app.config().active_profile_idx == prof_before);
-        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS}); // Resume
-        assert(app.state().screen == ScreenMode::POMODORO_FOCUS);
         app.cancel_session();
 
         // Flowtime < 5m cancels without recording session/XP

@@ -266,9 +266,7 @@ void AppController::on_button(ButtonEvent ev) {
             break;
 
         case ScreenMode::POMODORO_PAUSED:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                // Intentionally harmless in pause to prevent accidental profile/progress wipe
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
                 toggle_pause();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 request_abandon_or_cancel();

@@ -102,8 +102,8 @@
 
 | Gesto | Acción |
 | :---: | :--- |
-| **`1x`** *(un pulso)* | Navegar / cambiar valor · Pausar (*Foco/Flowtime*) · Abrir **Pausa Zen** (*Descanso*) · Alternar **QR Wi-Fi ↔ Portal** (*Portal Web AP*) · Volver seguro (*Anti-abandono*) · Inofensivo en *Pausa* |
-| **`L`** *(pulso largo · 0.75 s)* | Entrar / confirmar / empezar · **Marcar tarea hecha** (*Tareas*) · Reanudar (*Pausa*) · Saltar descanso (*Descanso*) · Confirmar abandono (*Anti-abandono*) · Replantar Bonsái con `700 XP` (*Bonsái*) |
+| **`1x`** *(un pulso)* | Navegar / cambiar valor · Pausar / Reanudar (*Foco/Flowtime*) · Abrir **Pausa Zen** (*Descanso*) · Alternar **QR Wi-Fi ↔ Portal** (*Portal Web AP*) · Volver seguro (*Anti-abandono*) |
+| **`L`** *(pulso largo · 0.75 s)* | Entrar / confirmar / empezar · **Marcar tarea hecha** (*Tareas*) · Saltar descanso (*Descanso*) · Confirmar abandono (*Anti-abandono*) · Replantar Bonsái con `700 XP` (*Bonsái*) |
 | **`2x`** *(doble clic)* | **Volver / salir** (*Más opciones → Principal → Inicio*) · Anti-abandono (*Foco / Flowtime ≥ 5 m*) · Volver seguro (*Anti-abandono*) |
 | **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`)** desde *Inicio*, *Entregas* o *Fin de jornada* |
 | **`4x`** *(cuádruple clic)* | Abrir **Portal Web Local (Wi-Fi)** directamente desde *Menú* |

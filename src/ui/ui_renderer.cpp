@@ -365,7 +365,7 @@ void render_focus(const AppController& app, Canvas1Bit& c, bool paused) {
         }
     }
 
-    if (paused) draw_special_dock(c, "", "Reanudar");
+    if (paused) draw_special_dock(c, "Reanudar", "");
     else        draw_special_dock(c, "Pausar", "Tarea hecha");
 }
 
