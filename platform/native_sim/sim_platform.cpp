@@ -273,6 +273,7 @@ void SimPlatform::dispatch_gesture(ButtonGesture g, AppController& app) {
     const char* gname = (g == ButtonGesture::SHORT_PRESS)  ? "1x Corta"
                       : (g == ButtonGesture::DOUBLE_PRESS) ? "2x Doble"
                       : (g == ButtonGesture::TRIPLE_PRESS) ? "3x Triple"
+                      : (g == ButtonGesture::QUAD_PRESS)   ? "4x Wi-Fi"
                       : "Larga";
     last_event_text_ = std::string("Botón PRG -> ") + gname;
     last_event_ms_ = SDL_GetTicks();
@@ -314,7 +315,8 @@ void SimPlatform::flush_button_gestures(uint32_t now_ms, AppController& app) {
     }
     if (!prg_btn_.is_down && prg_btn_.pending_clicks > 0 &&
         (now_ms - prg_btn_.last_release_ms >= DOUBLE_CLICK_MS)) {
-        ButtonGesture g = (prg_btn_.pending_clicks >= 3) ? ButtonGesture::TRIPLE_PRESS
+        ButtonGesture g = (prg_btn_.pending_clicks >= 4) ? ButtonGesture::QUAD_PRESS
+                        : (prg_btn_.pending_clicks == 3) ? ButtonGesture::TRIPLE_PRESS
                         : (prg_btn_.pending_clicks == 2) ? ButtonGesture::DOUBLE_PRESS
                         : ButtonGesture::SHORT_PRESS;
         prg_btn_.pending_clicks = 0;

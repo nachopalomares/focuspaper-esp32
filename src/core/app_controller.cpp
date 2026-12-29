@@ -12,7 +12,7 @@ void AppController::init(bool restored_from_deep_sleep) {
     sensors_ = hal_.read_sensors();
     uint64_t now = hal_.get_epoch_seconds();
 
-    if (!restored_from_deep_sleep || state_.last_tick_epoch == 0) {
+    if (!restored_from_deep_sleep) {
         state_.screen = ScreenMode::IDLE;
         state_.remaining_seconds = config_.current_profile().focus_min * 60;
         state_.total_block_seconds = state_.remaining_seconds;
@@ -35,6 +35,15 @@ void AppController::init(bool restored_from_deep_sleep) {
         state_.partial_refresh_count = 0;
         pick_quote_for_tone(false);
         mark_dirty(true);
+        if (datetime_.year < 2020 && !config_.wifi_ssid.empty()) {
+            trigger_sync_now();
+            now = hal_.get_epoch_seconds();
+            state_.last_tick_epoch = now;
+            state_.last_activity_epoch = now;
+            state_.last_idle_refresh_epoch = now;
+            state_.last_rendered_minute = datetime_.minute;
+            mark_dirty(true);
+        }
     } else {
         if (state_.last_activity_epoch == 0) state_.last_activity_epoch = now;
         advance_elapsed(now);
@@ -172,6 +181,8 @@ void AppController::on_button(ButtonEvent ev) {
                     state_.screen = ScreenMode::IDLE;
                 }
                 mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::QUAD_PRESS) {
+                toggle_web_portal();
             }
             break;
 
@@ -679,6 +690,8 @@ void AppController::toggle_web_portal() {
         mark_dirty(true);
     } else {
         net_info_ = hal_.start_web_portal();
+        datetime_ = hal_.get_datetime();
+        sensors_ = hal_.read_sensors();
         state_.screen = ScreenMode::WEB_CONFIG;
         state_.web_qr_wifi_mode = (net_info_.ap_mode && !net_info_.ap_password.empty());
         state_.web_started_epoch = hal_.get_epoch_seconds();
@@ -799,9 +812,20 @@ bool AppController::trigger_sync_now() {
         auto parsed = IcsParser::parse(ics_raw, datetime_.day_key(), config_.ical_filter_keywords);
         if (parsed.size() > 16) parsed.resize(16);
         std::vector<DeadlineItem> merged;
-        // Preserve manual (non-ICS) deadlines
+        // Preserve manual (non-ICS) deadlines, unless an incoming ICS event has the same title
+        // (replaces legacy/stale dates saved before from_ics was persisted).
         for (const auto& d : deadlines_) {
-            if (!d.from_ics) merged.push_back(d);
+            if (!d.from_ics) {
+                std::string d_low = IcsParser::to_lower_utf8(d.title);
+                bool replaced_by_ics = false;
+                for (const auto& p : parsed) {
+                    if (IcsParser::to_lower_utf8(p.title) == d_low) {
+                        replaced_by_ics = true;
+                        break;
+                    }
+                }
+                if (!replaced_by_ics) merged.push_back(d);
+            }
         }
         uint32_t next_id = 1;
         for (const auto& d : merged) {

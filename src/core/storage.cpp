@@ -336,6 +336,24 @@ std::vector<QuoteItem> default_quotes() {
         {"Cada minuto que procrastinas te aleja de lo que dices que quieres.", "Realidad", QuoteTone::TOUGH},
         {"Si hoy tampoco haces un solo bloque, mañana te costará el doble empezar.", "Sin excusas", QuoteTone::TOUGH},
         {"Menos pensar en empezar y más empezar. Solo son 25 minutos.", "Realidad", QuoteTone::TOUGH},
+        {"Cada asignatura que suspendas es dinero tirado en segunda matrícula y un año perdido.", "Realidad", QuoteTone::TOUGH},
+        {"Si no estudias ahora, pagarás esta asignatura dos veces: en euros y en tiempo.", "Tu bolsillo", QuoteTone::TOUGH},
+        {"La segunda matrícula cuesta el doble. El móvil es gratis hoy y carísimo en julio.", "Realidad", QuoteTone::TOUGH},
+        {"Otro rato perdido es otra convocatoria que te va a costar dinero y meses de vida.", "Sin excusas", QuoteTone::TOUGH},
+        {"¿De verdad vas a regalarle horas al scroll y pagar créditos repetidos otra vez?", "Realidad", QuoteTone::TOUGH},
+        {"El tiempo que quemas hoy no vuelve, y el suspenso se paga de tu bolsillo.", "Tu futuro", QuoteTone::TOUGH},
+        {"Un suspenso no es solo una nota: es dinero perdido, beca en riesgo y meses tirados.", "Realidad", QuoteTone::TOUGH},
+        {"Mientras pierdes la tarde, el precio de repetir esta asignatura sigue ahí esperándote.", "Sin excusas", QuoteTone::TOUGH},
+        {"Estudia ahora 40 minutos o paga cientos de euros y otro cuatrimestre por lo mismo.", "Realidad", QuoteTone::TOUGH},
+        {"Cada hora que tiras hoy te la cobra el examen con intereses en dinero y estrés.", "Realidad", QuoteTone::TOUGH},
+        {"No tienes tiempo que regalar ni dinero que quemar en matrículas repetidas. Arranca.", "Sin excusas", QuoteTone::TOUGH},
+        {"Si suspendes por vago, pierdes la tarde de hoy, el verano entero y el dinero de la matrícula.", "Realidad", QuoteTone::TOUGH},
+        {"El algoritmo del móvil gana dinero con tu atención mientras tú pierdes tiempo y carrera.", "Realidad", QuoteTone::TOUGH},
+        {"Repetir asignatura es pagar dos veces por hacer lo que hoy te da pereza empezar.", "Tu bolsillo", QuoteTone::TOUGH},
+        {"No estás descansando: estás tirando tiempo y comprando papeletas para pagar otra matrícula.", "Sin excusas", QuoteTone::TOUGH},
+        {"Nadie te va a devolver los euros ni los meses que pierdas por no sentarte hoy.", "Realidad", QuoteTone::TOUGH},
+        {"Aprobar a la primera es ahorrar dinero, verano y años de vida. Pulsa y empieza ya.", "Realidad", QuoteTone::TOUGH},
+        {"Cada día en blanco te acerca a la extraordinaria y te cuesta tiempo y dinero real.", "Sin excusas", QuoteTone::TOUGH},
 
         // Frases motivadoras / disciplina para mantener el ritmo y descansar bien
         {"La disciplina pesa gramos; el arrepentimiento, toneladas.", "Jim Rohn", QuoteTone::MOTIVATE},
@@ -446,7 +464,9 @@ std::string serialize_deadlines(const std::vector<DeadlineItem>& deadlines) {
         const auto& d = deadlines[i];
         os << "  {\"id\":" << d.id
            << ",\"title\":\"" << TinyJson::escape(d.title)
-           << "\",\"target_day_key\":" << d.target_day_key << "}";
+           << "\",\"target_day_key\":" << d.target_day_key;
+        if (d.from_ics) os << ",\"from_ics\":true";
+        os << "}";
         if (i + 1 < deadlines.size()) os << ",";
         os << "\n";
     }
@@ -473,6 +493,8 @@ bool deserialize_deadlines(const std::string& json, std::vector<DeadlineItem>& d
                 if (!r.read_string(d.title)) return false;
             } else if (k == "target_day_key") {
                 if (!r.read_uint32(d.target_day_key)) return false;
+            } else if (k == "from_ics") {
+                if (!r.read_bool(d.from_ics)) return false;
             } else {
                 r.skip_value();
             }

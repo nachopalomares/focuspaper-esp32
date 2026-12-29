@@ -18,11 +18,20 @@
 #include <ctime>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
-#include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+
+// Arduino-ESP32's WiFiClientSecure/esp_crt_bundle.h shadows ESP-IDF's header with
+// arduino_esp_crt_bundle_attach (whose bundle pointer stays NULL unless manually set).
+// Declare ESP-IDF's real esp_crt_bundle_attach from libmbedtls.a directly (embeds Mozilla CAs
+// including DigiCert Global Root G3 used by Apple iCloud).
+extern "C" {
+esp_err_t esp_crt_bundle_attach(void* conf);
+}
 #include <esp_sleep.h>
 #include <esp_sntp.h>
 #include <esp_system.h>
+#include <esp_timer.h>
+#include <soc/usb_serial_jtag_reg.h>
 #include <heltec-eink-modules.h>
 #include <memory>
 
@@ -43,16 +52,17 @@ constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics pa
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
 
 constexpr uint32_t LONG_MS = 750;
-constexpr uint32_t DOUBLE_MS = 320;
-constexpr uint32_t DEBOUNCE_MS = 35;
-constexpr uint32_t IDLE_AWAKE_GRACE_MS = 2200;
+constexpr uint32_t DOUBLE_MS = 250;
+constexpr uint32_t DEBOUNCE_MS = 25;
+constexpr uint32_t IDLE_AWAKE_GRACE_MS = 4000;
+constexpr uint32_t INTERACTIVE_AWAKE_GRACE_MS = 15000;
 
 constexpr const char* CSP_HEADER_VALUE =
     "default-src 'self'; script-src 'self' 'unsafe-inline'; "
     "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'none'";
 
-constexpr const char* COLLECTED_HEADERS[] = {
+const char* COLLECTED_HEADERS[] = {
     "X-FocusPaper",
     "Origin",
     "Host",
@@ -119,6 +129,29 @@ struct PrgButton {
 };
 
 PrgButton g_prg;
+
+// Hardware-interrupt tap buffer active only while g_epd.update() blocks the main loop
+volatile bool g_epd_busy = false;
+volatile bool g_isr_down = false;
+volatile int64_t g_isr_edge_us = 0;
+volatile int g_isr_queued_taps = 0;
+
+void IRAM_ATTR prg_busy_isr() {
+    if (!g_epd_busy) return;
+    int64_t now_us = esp_timer_get_time();
+    if ((now_us - g_isr_edge_us) < 25000) return; // 25 ms debounce
+    bool low = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
+    if (low && !g_isr_down) {
+        g_isr_down = true;
+        g_isr_edge_us = now_us;
+    } else if (!low && g_isr_down) {
+        g_isr_down = false;
+        g_isr_edge_us = now_us;
+        if (g_isr_queued_taps < 6) {
+            g_isr_queued_taps = g_isr_queued_taps + 1;
+        }
+    }
+}
 
 int lipo_voltage_to_pct(float v) {
     // Piecewise-linear LiPo 1S discharge curve (rest/light load)
@@ -316,6 +349,11 @@ void Esp32HeltecPlatform::begin() {
 
     // 1. Single user button PRG (GPIO 0, active LOW)
     pinMode(Pins::BTN_PRG, INPUT_PULLUP);
+    g_epd_busy = false;
+    g_isr_down = false;
+    g_isr_edge_us = 0;
+    g_isr_queued_taps = 0;
+    attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
 
     // 2. Keep Wi-Fi & BT OFF at boot for ~20 uA deep sleep and safe ADC2 battery reading
     WiFi.mode(WIFI_OFF);
@@ -325,7 +363,14 @@ void Esp32HeltecPlatform::begin() {
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
     tzset();
 
-    // 4. Measure battery BEFORE any Wi-Fi init (GPIO 20 is ADC2!)
+    // 4. Disable ESP32-S3 USB_SERIAL_JTAG internal D+/D- pad & DP pull-up on GPIO 19/20
+    //    (board uses CP2102 UART0; default DP_PULLUP=1 pulls GPIO 20 up to ~2.1V!).
+    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
+                        USB_SERIAL_JTAG_USB_PAD_ENABLE | USB_SERIAL_JTAG_DP_PULLUP);
+    gpio_reset_pin(static_cast<gpio_num_t>(Pins::BAT_ADC));
+    gpio_set_pull_mode(static_cast<gpio_num_t>(Pins::BAT_ADC), GPIO_FLOATING);
+
+    //    Measure battery BEFORE any Wi-Fi init (GPIO 20 is ADC2!)
     analogReadResolution(12);
     analogSetPinAttenuation(Pins::BAT_ADC, ADC_11db);
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
@@ -359,7 +404,14 @@ void Esp32HeltecPlatform::begin() {
     }
 
     epd_initialized_ = false;
+    epd_fastmode_ = -1;
     last_button_ms_ = now;
+    Serial.printf("[BOOT] wake=%d fs=%d bat=%.2fV (%d%%, raw=%dmV)\n",
+                  static_cast<int>(cause),
+                  fs_mounted_ ? 1 : 0,
+                  cached_bat_v_,
+                  cached_bat_pct_,
+                  static_cast<int>(cached_bat_v_ * 1000.0f / Pins::ADC_DIVIDER_RATIO));
 }
 
 bool Esp32HeltecPlatform::was_deep_sleep_wakeup() const {
@@ -382,22 +434,51 @@ bool Esp32HeltecPlatform::load_rtc_state(SessionState& st) {
 
 void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_refresh) {
     if (!epd_initialized_) {
+        // Vext was cut during deep sleep, so the panel lost its 0x26 old-frame RAM.
+        // Force a clean full refresh on the first draw after wakeup to avoid overlapped ink.
+        full_refresh = true;
         // Enable Vext power rail (GPIO 45 LOW = ON) once per awake cycle
         pinMode(Pins::VEXT_PWR, OUTPUT);
         digitalWrite(Pins::VEXT_PWR, LOW);
         delay(25);
-        g_epd.landscape();
+        // Landscape rotated 180 deg from library default (setRotation(3)) so PRG button sits on top
+        g_epd.setRotation(1);
         epd_initialized_ = true;
+        epd_fastmode_ = -1;
     }
 
-    // Keep fastmodeOn(false) for partial refreshes so controller RAM stays preserved;
-    // full_refresh uses fastmodeOff() to clear ghosting cleanly.
-    if (full_refresh) g_epd.fastmodeOff();
-    else              g_epd.fastmodeOn(false);
+    // Only switch fastmode when needed to avoid unnecessary hardware resets on every partial frame.
+    if (full_refresh) {
+        if (epd_fastmode_ != 0) {
+            g_epd.fastmodeOff();
+            epd_fastmode_ = 0;
+        }
+    } else {
+        if (epd_fastmode_ != 1) {
+            g_epd.fastmodeOn(false);
+            epd_fastmode_ = 1;
+        }
+    }
 
     // Canvas1Bit uses 1=white, 0=black, row-aligned 32 bytes/row -> matches full framebuffer 1:1
     g_epd.drawBitmap(0, 0, framebuffer, DisplaySpec::WIDTH, DisplaySpec::HEIGHT, WHITE, BLACK);
+    g_isr_down = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
+    g_isr_edge_us = esp_timer_get_time();
+    g_epd_busy = true;
     g_epd.update();
+    g_epd_busy = false;
+    uint32_t post_ms = millis();
+    if (digitalRead(Pins::BTN_PRG) == LOW && !g_prg.down) {
+        g_prg.raw_down = true;
+        g_prg.down = true;
+        g_prg.last_edge_ms = post_ms;
+        g_prg.down_ms = post_ms;
+        g_prg.long_fired = false;
+        g_prg.ever_pressed_since_wake = true;
+    }
+    if (!timer_wakeup_ || g_prg.ever_pressed_since_wake) {
+        last_button_ms_ = post_ms;
+    }
 }
 
 void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
@@ -554,6 +635,12 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
 
     if (sta_ok) {
         sync_ntp_if_connected();
+        if (time(nullptr) < 1700000000) {
+            uint32_t nt0 = millis();
+            while (time(nullptr) < 1700000000 && (millis() - nt0) < 2500) {
+                delay(100);
+            }
+        }
         MDNS.begin("focuspaper");
         net_info_.ap_mode = false;
         net_info_.ssid = WiFi.SSID().c_str();
@@ -630,11 +717,11 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     }
 
     bool was_portal = g_server_active;
-    if (!was_portal) {
-        WiFi.mode(WIFI_STA);
+    if (WiFi.status() != WL_CONNECTED) {
+        WiFi.mode(was_portal ? WIFI_AP_STA : WIFI_STA);
         WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
         uint32_t t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000) {
+        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
             delay(100);
         }
     }
@@ -644,18 +731,25 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     bool ics_ok = true;
 
     if (wifi_ok) {
-        // 1. Sync internal RTC via NTP and wait explicitly for SNTP completion
-        sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
-        sync_ntp_if_connected();
-        uint32_t nt0 = millis();
-        while (millis() - nt0 < 4000) {
-            if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED &&
-                time(nullptr) >= 1700000000) {
-                ntp_ok = true;
-                break;
+        // 1. Sync internal RTC via NTP (accept immediately if already synced)
+        if (time(nullptr) >= 1700000000) {
+            ntp_ok = true;
+        } else {
+            sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
+            sync_ntp_if_connected();
+            uint32_t nt0 = millis();
+            while (millis() - nt0 < 8000) {
+                if (time(nullptr) >= 1700000000) {
+                    ntp_ok = true;
+                    break;
+                }
+                delay(100);
             }
-            delay(100);
         }
+        Serial.printf("[SYNC] wifi=%d ntp=%d epoch=%ld\n",
+                      wifi_ok ? 1 : 0,
+                      ntp_ok ? 1 : 0,
+                      static_cast<long>(time(nullptr)));
 
         // 2. Fetch Apple iCloud calendar (.ics) over HTTPS with Mozilla root CA bundle
         if (!ical_url.empty()) {
@@ -672,10 +766,10 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                 cfg->event_handler = ics_http_event_handler;
                 cfg->user_data = &ctx;
                 cfg->crt_bundle_attach = esp_crt_bundle_attach;
-                cfg->timeout_ms = 6000;
+                cfg->timeout_ms = 12000;
                 cfg->max_redirection_count = 4;
                 cfg->disable_auto_redirect = false;
-                cfg->buffer_size = 2048;
+                cfg->buffer_size = 4096;
                 cfg->buffer_size_tx = 1024;
 
                 esp_http_client_handle_t client = esp_http_client_init(cfg.get());
@@ -683,6 +777,11 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                     esp_err_t err = esp_http_client_perform(client);
                     int status = esp_http_client_get_status_code(client);
                     esp_http_client_cleanup(client);
+                    Serial.printf("[SYNC] http err=%d status=%d bytes=%u overflow=%d\n",
+                                  static_cast<int>(err),
+                                  status,
+                                  static_cast<unsigned>(out_ics_payload.size()),
+                                  ctx.overflow ? 1 : 0);
                     if (err == ESP_OK && status == 200 && !ctx.overflow) {
                         ics_ok = true;
                     } else {
@@ -691,6 +790,8 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                 }
             }
         }
+    } else {
+        Serial.printf("[SYNC] wifi=0 ntp=0 epoch=%ld\n", static_cast<long>(time(nullptr)));
     }
 
     if (!was_portal) {
@@ -712,6 +813,26 @@ void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
     }
     if (g_server_active) {
         g_server.handleClient();
+    }
+
+    noInterrupts();
+    int queued_taps = g_isr_queued_taps;
+    g_isr_queued_taps = 0;
+    interrupts();
+    if (queued_taps > 0) {
+        uint32_t qnow = millis();
+        g_prg.ever_pressed_since_wake = true;
+        last_button_ms_ = qnow;
+        ScreenMode scr = app.state().screen;
+        bool scrollable = (scr == ScreenMode::MENU ||
+                           scr == ScreenMode::TASKS ||
+                           scr == ScreenMode::DEADLINES ||
+                           scr == ScreenMode::POMODORO_EDIT ||
+                           scr == ScreenMode::ZEN_BREAK);
+        int dispatch_count = scrollable ? queued_taps : 1;
+        for (int i = 0; i < dispatch_count; ++i) {
+            app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+        }
     }
 
     uint32_t now = millis();
@@ -749,7 +870,8 @@ void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
     }
 
     if (!g_prg.down && g_prg.clicks > 0 && (now - g_prg.release_ms >= DOUBLE_MS)) {
-        ButtonGesture g = (g_prg.clicks >= 3) ? ButtonGesture::TRIPLE_PRESS
+        ButtonGesture g = (g_prg.clicks >= 4) ? ButtonGesture::QUAD_PRESS
+                        : (g_prg.clicks == 3) ? ButtonGesture::TRIPLE_PRESS
                         : (g_prg.clicks == 2) ? ButtonGesture::DOUBLE_PRESS
                         : ButtonGesture::SHORT_PRESS;
         g_prg.clicks = 0;
@@ -764,7 +886,23 @@ bool Esp32HeltecPlatform::should_enter_deep_sleep(const AppController& app) cons
     if (g_prg.down || g_prg.clicks > 0) return false;
     // Skip idle grace delay on pure RTC timer wakeups so ~1-min Pomodoro ticks sleep immediately
     if (timer_wakeup_ && !g_prg.ever_pressed_since_wake) return true;
-    return (millis() - last_button_ms_) >= IDLE_AWAKE_GRACE_MS;
+    uint32_t grace_ms = IDLE_AWAKE_GRACE_MS;
+    switch (app.state().screen) {
+        case ScreenMode::MENU:
+        case ScreenMode::TASKS:
+        case ScreenMode::DEADLINES:
+        case ScreenMode::POMODORO_EDIT:
+        case ScreenMode::STATS:
+        case ScreenMode::BONSAI_VIEW:
+        case ScreenMode::CONFIRM_ABANDON:
+        case ScreenMode::WARMUP_DONE:
+        case ScreenMode::ZEN_BREAK:
+            grace_ms = INTERACTIVE_AWAKE_GRACE_MS;
+            break;
+        default:
+            break;
+    }
+    return (millis() - last_button_ms_) >= grace_ms;
 }
 
 void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
@@ -772,7 +910,11 @@ void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
 
     // Official heltec-eink-modules shutdown sequence (puts panel/board into ~18 uA sleep)
     Platform::prepareToSleep();
+    // Restore AUTO for RTC_PERIPH because Platform::prepareToSleep() forces OFF on IDF 4.x,
+    // which would interfere with EXT0 wakeup / internal RTC pull-up on GPIO 0 (PRG).
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_AUTO);
     epd_initialized_ = false;
+    epd_fastmode_ = -1;
 
     // Prevent SPI back-powering through e-Paper ESD diodes while Vext is cut
     set_spi_pins_low_power();
@@ -785,6 +927,16 @@ void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
     gpio_hold_en(static_cast<gpio_num_t>(Pins::VEXT_PWR));
     gpio_hold_en(static_cast<gpio_num_t>(Pins::ADC_CTRL));
     gpio_deep_sleep_hold_en();
+
+    // Stop ISR capture before waiting for PRG release and configuring EXT0 wakeup
+    g_epd_busy = false;
+    detachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG));
+
+    // Wait briefly for PRG release so deep sleep doesn't glitch mid-press
+    uint32_t release_wait_t0 = millis();
+    while (digitalRead(Pins::BTN_PRG) == LOW && (millis() - release_wait_t0) < 2000) {
+        delay(10);
+    }
 
     // Wake on single PRG button (GPIO 0 LOW) with explicit RTC pull-up
     const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);

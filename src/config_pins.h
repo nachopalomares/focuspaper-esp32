@@ -22,19 +22,19 @@ namespace Pins {
 #if defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 12)
     constexpr int ADC_CTRL = 19;             // V1.2: Active LOW P-MOSFET gate
     constexpr int BAT_ADC  = 20;             // V1.2: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
-    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+    constexpr float ADC_DIVIDER_RATIO = 2.0f; // Calibrated: ~2114mV raw on USB/full LiPo -> ~4.23V
 #elif defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 111)
     constexpr int ADC_CTRL = 19;             // V1.1.1: Active LOW P-MOSFET gate
     constexpr int BAT_ADC  = 20;             // V1.1.1: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
-    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+    constexpr float ADC_DIVIDER_RATIO = 2.0f; // Calibrated: ~2114mV raw on USB/full LiPo -> ~4.23V
 #elif defined(HELTEC_WP_REV) && (HELTEC_WP_REV == 11)
     constexpr int ADC_CTRL = 19;             // V1.1: Active LOW P-MOSFET gate
     constexpr int BAT_ADC  = 20;             // V1.1: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
-    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+    constexpr float ADC_DIVIDER_RATIO = 2.0f; // Calibrated: ~2114mV raw on USB/full LiPo -> ~4.23V
 #else
     constexpr int ADC_CTRL = 19;             // Default / V1.0: Active LOW P-MOSFET gate
     constexpr int BAT_ADC  = 20;             // Default / V1.0: ADC2_CH9 — read ONLY while Wi-Fi is OFF!
-    constexpr float ADC_DIVIDER_RATIO = 4.9f; // 390k / 100k divider (calibrate per board)
+    constexpr float ADC_DIVIDER_RATIO = 2.0f; // Calibrated: ~2114mV raw on USB/full LiPo -> ~4.23V
 #endif
 }
 

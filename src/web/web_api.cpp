@@ -189,6 +189,7 @@ HttpResponse handle_request(AppController& app,
         os << "{";
         os << "\"today_sessions\":" << app.today_sessions() << ",";
         os << "\"today_minutes\":" << app.today_minutes() << ",";
+        os << "\"day_key\":" << app.last_datetime().day_key() << ",";
         os << "\"sensors\":{\"battery_pct\":" << s.display_battery_pct()
            << ",\"time_synced\":" << (s.time_synced ? "true" : "false") << "},";
         os << "\"config\":" << Storage::serialize_config_redacted(app.config()) << ",";

@@ -51,6 +51,7 @@ private:
     float cached_bat_v_ = 4.0f;
     bool fs_mounted_ = false;
     bool epd_initialized_ = false;
+    int epd_fastmode_ = -1; // -1=unset, 0=full(fastmodeOff), 1=partial(fastmodeOn)
     bool timer_wakeup_ = false;
 };
 

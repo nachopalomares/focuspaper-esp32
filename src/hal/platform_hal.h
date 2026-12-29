@@ -13,6 +13,7 @@ enum class ButtonGesture : uint8_t {
     SHORT_PRESS,   // 1x
     DOUBLE_PRESS,  // 2x
     TRIPLE_PRESS,  // 3x (quick sync on Deadlines / Home)
+    QUAD_PRESS,    // 4x (quick Wi-Fi Portal from Menu)
     LONG_PRESS     // Hold (~0.75s)
 };
 

@@ -55,11 +55,13 @@ void draw_top_bar(Canvas1Bit& c, const std::string& left, const std::string& rig
     int mid_w = right_mid.empty() ? 0 : c.measure_text_width(right_mid, right_style);
 
     int right_cursor = bat_x - 3;
-    // Always show exact % next to the 4-bar icon when it fits without colliding with left/mid text
-    int needed_for_both = pct_w + (mid_w > 0 ? (mid_w + 8) : 0);
-    if (right_cursor - needed_for_both >= left_end + 5) {
-        c.draw_text_right(right_cursor, 0, pct_buf, right_style, fg);
-        right_cursor -= (pct_w + 8);
+    // Show exact % next to the 4-bar icon ONLY when below 100%
+    if (shown_pct < 100) {
+        int needed_for_both = pct_w + (mid_w > 0 ? (mid_w + 8) : 0);
+        if (right_cursor - needed_for_both >= left_end + 5) {
+            c.draw_text_right(right_cursor, 0, pct_buf, right_style, fg);
+            right_cursor -= (pct_w + 8);
+        }
     }
     if (!right_mid.empty() && right_cursor - mid_w >= left_end + 4) {
         c.draw_text_right(right_cursor, 0, right_mid, right_style, fg);
@@ -131,9 +133,16 @@ void render_idle(const AppController& app, Canvas1Bit& c) {
         std::snprintf(left_hdr, sizeof(left_hdr), "RACHA ROTA · 0 min hoy");
     } else if (dl) {
         std::string stitle = Canvas1Bit::utf8_truncate_chars(dl->title, 14);
-        if (days_left == 0)      std::snprintf(left_hdr, sizeof(left_hdr), "%s · ¡HOY!", stitle.c_str());
-        else if (days_left == 1) std::snprintf(left_hdr, sizeof(left_hdr), "%s · Mañana", stitle.c_str());
-        else                     std::snprintf(left_hdr, sizeof(left_hdr), "%s · %dd", stitle.c_str(), days_left);
+        bool time_ok = (app.last_datetime().year >= 2020);
+        if (!time_ok) {
+            std::snprintf(left_hdr, sizeof(left_hdr), "%s · --d", stitle.c_str());
+        } else if (days_left == 0) {
+            std::snprintf(left_hdr, sizeof(left_hdr), "%s · ¡HOY!", stitle.c_str());
+        } else if (days_left == 1) {
+            std::snprintf(left_hdr, sizeof(left_hdr), "%s · Mañana", stitle.c_str());
+        } else {
+            std::snprintf(left_hdr, sizeof(left_hdr), "%s · %dd", stitle.c_str(), days_left);
+        }
     } else if (zero_today) {
         std::snprintf(left_hdr, sizeof(left_hdr), "SIN EMPEZAR HOY");
     } else {
@@ -212,8 +221,9 @@ void render_menu(const AppController& app, Canvas1Bit& c) {
     std::snprintf(b_tasks, sizeof(b_tasks), "%d/%zu", done_t, app.tasks().size());
     int dleft = -1;
     app.nearest_deadline(dleft);
-    if (dleft >= 0) std::snprintf(b_dl, sizeof(b_dl), "%dd", dleft);
-    else            std::snprintf(b_dl, sizeof(b_dl), "%zu", app.deadlines().size());
+    bool time_ok = (app.last_datetime().year >= 2020);
+    if (time_ok && dleft >= 0) std::snprintf(b_dl, sizeof(b_dl), "%dd", dleft);
+    else                       std::snprintf(b_dl, sizeof(b_dl), "%zu", app.deadlines().size());
     if (app.stats().bonsai_completed_trees > 0) {
         std::snprintf(b_bonsai, sizeof(b_bonsai), "Nv.%d·x%d",
                       app.bonsai_stage() + 1, app.stats().bonsai_completed_trees);
@@ -708,10 +718,17 @@ void render_deadlines(const AppController& app, Canvas1Bit& c) {
 
             int diff = app.days_until(d.target_day_key);
             char badge[20];
-            if (diff < 0)       std::snprintf(badge, sizeof(badge), "Pasada");
-            else if (diff == 0) std::snprintf(badge, sizeof(badge), "¡HOY!");
-            else if (diff == 1) std::snprintf(badge, sizeof(badge), "Mañana");
-            else                std::snprintf(badge, sizeof(badge), "Faltan %dd", diff);
+            if (app.last_datetime().year < 2020) {
+                std::snprintf(badge, sizeof(badge), "Sin hora");
+            } else if (diff < 0) {
+                std::snprintf(badge, sizeof(badge), "Pasada");
+            } else if (diff == 0) {
+                std::snprintf(badge, sizeof(badge), "¡HOY!");
+            } else if (diff == 1) {
+                std::snprintf(badge, sizeof(badge), "Mañana");
+            } else {
+                std::snprintf(badge, sizeof(badge), "Faltan %dd", diff);
+            }
 
             int badge_w = c.measure_text_width(badge, rstyle);
             int dl_max_w = std::max(40, row_w - 20 - badge_w);
@@ -902,9 +919,15 @@ void render_hibernate(const AppController& app, Canvas1Bit& c) {
     if (dl) {
         char dl_buf[64];
         std::string title = Canvas1Bit::utf8_truncate_chars(dl->title, 18);
-        if (dleft == 0)      std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · ¡HOY!", title.c_str());
-        else if (dleft == 1) std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · Mañana", title.c_str());
-        else                 std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · %dd", title.c_str(), dleft);
+        if (app.last_datetime().year < 2020) {
+            std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · --d", title.c_str());
+        } else if (dleft == 0) {
+            std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · ¡HOY!", title.c_str());
+        } else if (dleft == 1) {
+            std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · Mañana", title.c_str());
+        } else {
+            std::snprintf(dl_buf, sizeof(dl_buf), "Próx: %s · %dd", title.c_str(), dleft);
+        }
         c.draw_text_wrapped(84, 43, 160, 1, 12, dl_buf, FontStyle::UI, false, Canvas1Bit::BLACK);
     } else {
         char b_buf[36];

@@ -646,6 +646,49 @@ int main() {
         assert(Storage::deserialize_stats(Storage::serialize_stats(orig_st), loaded_st));
         assert(loaded_st.bonsai_completed_trees == 3);
         assert(loaded_st.bonsai_species == 2);
+
+        // Deadlines from_ics round-trip and title-based replacement on sync
+        std::vector<DeadlineItem> orig_dls = {
+            {1, "Manual", 20270201, false},
+            {2, "Synced", 20270202, true}
+        };
+        std::vector<DeadlineItem> loaded_dls;
+        assert(Storage::deserialize_deadlines(Storage::serialize_deadlines(orig_dls), loaded_dls));
+        assert(loaded_dls.size() == 2);
+        assert(!loaded_dls[0].from_ics);
+        assert(loaded_dls[1].from_ics);
+
+        MockHAL sync_hal;
+        sync_hal.dt = {2026, 12, 15, 10, 0, 0, 1};
+        AppController s_app(sync_hal);
+        s_app.init(false);
+        AppConfig scfg = s_app.config();
+        scfg.ical_url = "https://example.com/cal.ics";
+        s_app.update_config(scfg);
+        // Legacy deadline with same title as ICS event ("Examen de Sistemas") on a stale date
+        s_app.update_deadlines({
+            {1, "Examen de Sistemas", 20261225, false},
+            {2, "Tarea manual unica", 20270105, false}
+        });
+        assert(s_app.trigger_sync_now());
+        int count_examen = 0;
+        bool saw_new_date = false, saw_manual = false;
+        for (const auto& d : s_app.deadlines()) {
+            if (d.title == "Examen de Sistemas") {
+                count_examen++;
+                if (d.target_day_key == 20261220 && d.from_ics) saw_new_date = true;
+            }
+            if (d.title == "Tarea manual unica" && !d.from_ics) saw_manual = true;
+        }
+        assert(count_examen == 1 && saw_new_date && saw_manual);
+
+        // 4x press from MENU opens Wi-Fi Web Portal directly
+        s_app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS}); // IDLE -> MENU
+        assert(s_app.state().screen == ScreenMode::MENU);
+        s_app.on_button({ButtonId::PRG, ButtonGesture::QUAD_PRESS});
+        assert(s_app.state().screen == ScreenMode::WEB_CONFIG);
+        s_app.toggle_web_portal();
+        assert(s_app.state().screen == ScreenMode::IDLE);
     }
 
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";

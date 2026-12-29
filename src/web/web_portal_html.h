@@ -25,9 +25,12 @@ nav button.active{background:var(--ink);color:var(--card)}
 .card h2{margin:0 0 12px;font-size:1rem}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+#tab-device .grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));align-items:end}
 label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;color:var(--muted);font-weight:600}
 .chk{flex-direction:row;align-items:center;gap:6px;font-weight:500;font-size:.78rem;color:var(--muted)}
 input,select{padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);font-size:.92rem}
+select{width:100%}
+input:not([type=checkbox]):not([type=radio]){max-width:100%}
 input:focus,select:focus{outline:none;border-color:var(--ink)}
 .pw-wrap{display:flex;gap:6px;align-items:center}
 .pw-wrap input{flex:1;min-width:0}
@@ -267,10 +270,18 @@ async function loadAll(){
 }
 function fmtDayKey(k){const s=String(k);return s.length===8?`${s.slice(6,8)}/${s.slice(4,6)}/${s.slice(0,4)}`:s;}
 function fmtDayIso(k){const s=String(k);return s.length===8?`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`:s;}
+function daysUntilKey(target,now){
+  const a=String(target),b=String(now);
+  if(a.length!==8||b.length!==8)return null;
+  const ty=+a.slice(0,4),tm=+a.slice(4,6),td=+a.slice(6,8);
+  const cy=+b.slice(0,4),cm=+b.slice(4,6),cd=+b.slice(6,8);
+  return Math.round((Date.UTC(ty,tm-1,td)-Date.UTC(cy,cm-1,cd))/86400000);
+}
 function renderAll(){
   const cfg=S.config||{};
   const stats=S.stats||{};
   const sens=S.sensors||{};
+  const timeOk=!!sens.time_synced&&Number(S.day_key)>=20200101;
   const profiles=Array.isArray(cfg.profiles)?cfg.profiles:[];
   const tasks=Array.isArray(S.tasks)?S.tasks:[];
   const deadlines=Array.isArray(S.deadlines)?S.deadlines:[];
@@ -278,7 +289,10 @@ function renderAll(){
   const history=Array.isArray(stats.history)?stats.history:[];
 
   const p=document.getElementById('statusPills');
-  p.innerHTML=`<span class="pill">Bat ${sens.battery_pct??0}%</span><span class="pill">Racha ${stats.current_streak_days??0}d</span><span class="pill">Hoy ${S.today_sessions??0}/${cfg.daily_goal_sessions??6}</span>`;
+  const datePill=timeOk?`<span class="pill">${fmtDayKey(S.day_key)}</span>`:'<span class="pill">Sin hora NTP</span>';
+  const batPct=Number(sens.battery_pct??100);
+  const batPill=batPct<100?`<span class="pill">Bat ${batPct}%</span>`:'';
+  p.innerHTML=`${datePill}${batPill}<span class="pill">Racha ${stats.current_streak_days??0}d</span><span class="pill">Hoy ${S.today_sessions??0}/${cfg.daily_goal_sessions??6}</span>`;
   // Profiles
   const pl=document.getElementById('profileList');
   pl.innerHTML=profiles.map((pr,i)=>`
@@ -308,7 +322,7 @@ function renderAll(){
   document.getElementById('wifiSsid').value=cfg.wifi_ssid||'';
   const pw=document.getElementById('wifiPass');
   pw.value='';
-  pw.placeholder=cfg.wifi_password_set?'•••••••• (guardada)':'Nueva contraseña Wi-Fi';
+  pw.placeholder=cfg.wifi_password_set?'•••••• (guardada)':'Nueva contraseña Wi-Fi';
   document.getElementById('clearWifiPass').checked=false;
   const iu=document.getElementById('icalUrl');
   iu.value='';
@@ -334,11 +348,21 @@ function renderAll(){
     </div>`;}).join(''):'<div class="sub">No hay tareas todavía.</div>';
   // Deadlines
   const dl=document.getElementById('deadlineList');
-  dl.innerHTML=deadlines.length?deadlines.map((d,i)=>`
+  dl.innerHTML=deadlines.length?deadlines.map((d,i)=>{
+    let badge=' <span class="pill">--d</span>';
+    if(timeOk){
+      const diff=daysUntilKey(d.target_day_key,S.day_key);
+      if(diff!==null){
+        const lbl=diff<0?'Pasada':diff===0?'¡HOY!':diff===1?'Mañana':`Faltan ${diff} días`;
+        badge=` <span class="pill">${lbl}</span>`;
+      }
+    }
+    const src=d.from_ics?'Apple Calendar':'Manual';
+    return `
     <div class="item">
-      <div><strong>${esc(d.title)}</strong><div class="sub">Fecha objetivo: ${fmtDayKey(d.target_day_key)}</div></div>
+      <div><strong>${esc(d.title)}</strong>${badge}<div class="sub">${src}</div></div>
       <button class="btn sec sm" onclick="S.deadlines.splice(${i},1);saveDeadlines()">Borrar</button>
-    </div>`).join(''):'<div class="sub">No hay exámenes ni entregas configuradas.</div>';
+    </div>`;}).join(''):'<div class="sub">No hay exámenes ni entregas configuradas.</div>';
   // Quotes
   const ql=document.getElementById('quoteList');
   ql.innerHTML=quotes.map((q,i)=>`
@@ -358,7 +382,7 @@ function renderAll(){
     <div class="card" style="margin:0"><div class="sub">Total sesiones</div><strong style="font-size:1.3rem">${stats.total_sessions??0}</strong></div>
     <div class="card" style="margin:0"><div class="sub">Tiempo total</div><strong style="font-size:1.3rem">${((stats.total_minutes??0)/60).toFixed(1)} h</strong></div>
     <div class="card" style="margin:0"><div class="sub">Abandonos</div><strong style="font-size:1.3rem">${stats.total_abandoned||0}</strong></div>
-    <div class="card" style="margin:0"><div class="sub">Mi Bonsái · ${bspecies}</div><strong style="font-size:1.1rem">${bstage} · ${bxp} XP</strong><div class="sub">Vitalidad: ${bvit}/3 · Invernadero: ${btrees} ${btrees===1?'árbol':'árboles'}</div></div>`;
+    <div class="card" style="margin:0"><div class="sub">Mi Bonsái · ${bspecies}</div><strong style="font-size:1.1rem">${bstage} · ${bxp} XP</strong><div class="sub">Vitalidad: ${bvit}/3</div><div class="sub">Invernadero: ${btrees} ${btrees===1?'árbol':'árboles'}</div></div>`;
   const hist=history.slice(-7);
   const maxS=Math.max(cfg.daily_goal_sessions??6,...hist.map(h=>h.sessions),1);
   const days=['L','M','X','J','V','S','D'];
