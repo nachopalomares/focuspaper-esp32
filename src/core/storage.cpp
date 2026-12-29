@@ -466,7 +466,7 @@ bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
                 if (!r.read_int(t.completed_pomodoros)) return false;
             } else if (k == "target_pomodoros") {
                 if (!r.read_int(t.target_pomodoros)) return false;
-            } else if (k == "sync_id" || k == "todoist_id") {
+            } else if (k == "sync_id") {
                 if (!r.read_string(t.sync_id)) return false;
             } else {
                 r.skip_value();

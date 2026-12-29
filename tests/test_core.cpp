@@ -742,11 +742,6 @@ int main() {
         assert(Storage::deserialize_tasks(Storage::serialize_tasks(task_rt), task_loaded));
         assert(task_loaded.size() == 1 && task_loaded[0].sync_id == "abc1");
 
-        // Legacy todoist_id field deserializes into sync_id
-        std::vector<TaskItem> legacy_loaded;
-        assert(Storage::deserialize_tasks("[{\"id\":9,\"title\":\"Legada\",\"todoist_id\":\"leg99\"}]", legacy_loaded));
-        assert(legacy_loaded.size() == 1 && legacy_loaded[0].sync_id == "leg99");
-
         // Sync merges Google Tasks while preserving completed_pomodoros/target_pomodoros & manual tasks
         MockHAL t_hal;
         t_hal.epoch = 1765735200ULL;
