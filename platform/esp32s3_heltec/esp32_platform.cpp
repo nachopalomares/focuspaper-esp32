@@ -3,7 +3,6 @@
 #include "esp32_platform.h"
 #include "config_pins.h"
 #include "core/ics_parser.h"
-#include "core/todoist_parser.h"
 #include "web/web_api.h"
 #include "web/web_portal_html.h"
 
@@ -49,7 +48,7 @@ constexpr uint32_t RTC_VERSION = 2u;
 constexpr size_t MAX_FILE_BYTES = 131072u;   // 128 KB cap for LittleFS reads/writes
 constexpr size_t MAX_POST_BYTES = 65536u;    // 64 KB cap for HTTP POST body
 constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics payload
-constexpr size_t MAX_TODOIST_BYTES = 65536u; // 64 KB streaming cap for Todoist API v1 JSON
+constexpr size_t MAX_TASKS_BYTES = 65536u;   // 64 KB streaming cap for Google Tasks JSON
 constexpr uint32_t RTC_FB_MAGIC = 0xF0C5FB01u;
 
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
@@ -752,11 +751,10 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                                            const std::string& wifi_pass,
                                            const std::string& ical_url,
                                            std::string& out_ics_payload,
-                                           const std::string& todoist_token,
-                                           const std::string& todoist_filter,
-                                           std::string& out_todoist_json) {
+                                           const std::string& tasks_sync_url,
+                                           std::string& out_tasks_json) {
     out_ics_payload.clear();
-    out_todoist_json.clear();
+    out_tasks_json.clear();
     if (wifi_ssid.empty()) return false;
 
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
@@ -778,7 +776,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     bool wifi_ok = (WiFi.status() == WL_CONNECTED);
     bool ntp_ok = false;
     bool ics_ok = true;
-    bool todoist_ok = true;
+    bool tasks_ok = true;
 
     if (wifi_ok) {
         // 1. Sync internal RTC via NTP (accept immediately if already synced)
@@ -841,47 +839,42 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
             }
         }
 
-        // 3. Fetch Todoist API v1 tasks over HTTPS (Bearer token, Amazon Root CA 1 in bundle)
-        if (!todoist_token.empty()) {
-            todoist_ok = false;
-            std::string turl = todoist_filter.empty()
-                ? "https://api.todoist.com/api/v1/tasks?limit=30"
-                : ("https://api.todoist.com/api/v1/tasks/filter?filter=" +
-                   TodoistParser::url_encode(todoist_filter) + "&limit=30");
-            std::string auth = "Bearer " + todoist_token;
+        // 3. Fetch Google Tasks over HTTPS via Apps Script web app (follows 302 to script.googleusercontent.com)
+        if (!tasks_sync_url.empty()) {
+            tasks_ok = false;
+            if (IcsParser::starts_with_ci(tasks_sync_url, "https://")) {
+                IcsStreamCtx ctx;
+                ctx.out = &out_tasks_json;
+                ctx.max_bytes = MAX_TASKS_BYTES;
+                ctx.overflow = false;
 
-            IcsStreamCtx ctx;
-            ctx.out = &out_todoist_json;
-            ctx.max_bytes = MAX_TODOIST_BYTES;
-            ctx.overflow = false;
+                auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
+                cfg->url = tasks_sync_url.c_str();
+                cfg->event_handler = ics_http_event_handler;
+                cfg->user_data = &ctx;
+                cfg->crt_bundle_attach = esp_crt_bundle_attach;
+                cfg->timeout_ms = 15000;
+                cfg->max_redirection_count = 5;
+                cfg->disable_auto_redirect = false;
+                cfg->buffer_size = 4096;
+                cfg->buffer_size_tx = 2048;
 
-            auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
-            cfg->url = turl.c_str();
-            cfg->event_handler = ics_http_event_handler;
-            cfg->user_data = &ctx;
-            cfg->crt_bundle_attach = esp_crt_bundle_attach;
-            cfg->timeout_ms = 12000;
-            cfg->max_redirection_count = 3;
-            cfg->disable_auto_redirect = false;
-            cfg->buffer_size = 4096;
-            cfg->buffer_size_tx = 1024;
-
-            esp_http_client_handle_t client = esp_http_client_init(cfg.get());
-            if (client) {
-                esp_http_client_set_header(client, "Authorization", auth.c_str());
-                esp_http_client_set_header(client, "Accept", "application/json");
-                esp_err_t err = esp_http_client_perform(client);
-                int status = esp_http_client_get_status_code(client);
-                esp_http_client_cleanup(client);
-                Serial.printf("[SYNC] todoist err=%d status=%d bytes=%u overflow=%d\n",
-                              static_cast<int>(err),
-                              status,
-                              static_cast<unsigned>(out_todoist_json.size()),
-                              ctx.overflow ? 1 : 0);
-                if (err == ESP_OK && status == 200 && !ctx.overflow) {
-                    todoist_ok = true;
-                } else {
-                    out_todoist_json.clear();
+                esp_http_client_handle_t client = esp_http_client_init(cfg.get());
+                if (client) {
+                    esp_http_client_set_header(client, "Accept", "application/json");
+                    esp_err_t err = esp_http_client_perform(client);
+                    int status = esp_http_client_get_status_code(client);
+                    esp_http_client_cleanup(client);
+                    Serial.printf("[SYNC] tasks err=%d status=%d bytes=%u overflow=%d\n",
+                                  static_cast<int>(err),
+                                  status,
+                                  static_cast<unsigned>(out_tasks_json.size()),
+                                  ctx.overflow ? 1 : 0);
+                    if (err == ESP_OK && status == 200 && !ctx.overflow) {
+                        tasks_ok = true;
+                    } else {
+                        out_tasks_json.clear();
+                    }
                 }
             }
         }
@@ -893,7 +886,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         WiFi.disconnect(false);
         WiFi.mode(WIFI_OFF);
     }
-    return wifi_ok && ntp_ok && ics_ok && todoist_ok;
+    return wifi_ok && ntp_ok && ics_ok && tasks_ok;
 }
 
 void Esp32HeltecPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {

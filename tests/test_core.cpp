@@ -2,7 +2,7 @@
 #include "core/ics_parser.h"
 #include "core/json_tiny.h"
 #include "core/storage.h"
-#include "core/todoist_parser.h"
+#include "core/task_sync_parser.h"
 #include "ui/canvas_1bit.h"
 #include "ui/qr_tiny.h"
 #include "ui/ui_renderer.h"
@@ -53,16 +53,16 @@ public:
     NetworkInfo get_network_info() override {
         return {web_on, true, "FocusPaper-Setup", "testpass", "192.168.4.1", "http://192.168.4.1"};
     }
-    std::string todoist_response;
+    std::string tasks_response;
 
     bool run_nightly_sync(const std::string&, const std::string&,
                           const std::string& ical_url, std::string& out_ics,
-                          const std::string& todoist_token, const std::string&,
-                          std::string& out_todoist) override {
+                          const std::string& tasks_sync_url,
+                          std::string& out_tasks) override {
         nightly_syncs++;
-        out_todoist.clear();
+        out_tasks.clear();
         if (!sync_should_succeed) return false;
-        if (!todoist_token.empty()) out_todoist = todoist_response;
+        if (!tasks_sync_url.empty()) out_tasks = tasks_response;
         if (!ical_url.empty()) {
             out_ics =
                 "BEGIN:VCALENDAR\r\n"
@@ -515,7 +515,7 @@ int main() {
 
     // 20. Storage robustness: truncated JSON preserves data & config clamps out-of-range values
     {
-        std::vector<TaskItem> tasks = {{1, "Keep me", false, 2, "", 0}};
+        std::vector<TaskItem> tasks = {{1, "Keep me", false, 2, "", 0, ""}};
         assert(!Storage::deserialize_tasks("[{\"id\":2,\"title\":\"Cut", tasks));
         assert(tasks.size() == 1 && tasks[0].title == "Keep me");
 
@@ -531,8 +531,8 @@ int main() {
     // 21. Wave 2: TASKS toggle with L & preserve selection on 2x -> IDLE
     {
         app.update_tasks({
-            {1, "Tema 1", false, 0, "SO", 3},
-            {2, "Tema 2", false, 1, "ALG", 4}
+            {1, "Tema 1", false, 0, "SO", 3, ""},
+            {2, "Tema 2", false, 1, "ALG", 4, ""}
         });
         app.mutable_state().screen = ScreenMode::TASKS;
         app.mutable_state().selected_task_idx = 0;
@@ -631,7 +631,7 @@ int main() {
 
     // 25. Wave 2: Storage round-trip for subject, target_pomodoros, ical_filter_keywords, bonsai fields
     {
-        std::vector<TaskItem> orig_tasks = {{7, "Practicas", false, 2, "SO", 5}};
+        std::vector<TaskItem> orig_tasks = {{7, "Practicas", false, 2, "SO", 5, ""}};
         std::vector<TaskItem> loaded_tasks;
         assert(Storage::deserialize_tasks(Storage::serialize_tasks(orig_tasks), loaded_tasks));
         assert(loaded_tasks.size() == 1);
@@ -696,7 +696,7 @@ int main() {
         assert(s_app.state().screen == ScreenMode::IDLE);
     }
 
-    // 26. Todoist API v1 parser, secret redaction, merge preserving pomodoros, and web activity touch
+    // 26. Google Tasks (Apps Script) parser, URL redaction, merge preserving pomodoros, and web activity touch
     {
         std::vector<TaskItem> td;
         const std::string td_json =
@@ -705,52 +705,57 @@ int main() {
             "{\"id\":\"abc2\",\"content\":\"Hecha ya\",\"labels\":[\"DBA\"],\"checked\":true,\"priority\":4},"
             "{\"id\":\"abc3\",\"content\":\"Repasar integrales\",\"labels\":[\"Cálculo1234\"],\"checked\":false,\"priority\":4}"
             "],\"next_cursor\":null}";
-        assert(TodoistParser::parse(td_json, td));
+        assert(TaskSyncParser::parse(td_json, td));
         assert(td.size() == 2);
         // Sorted by priority descending: priority 4 first, priority 2 second
-        assert(td[0].todoist_id == "abc3");
+        assert(td[0].sync_id == "abc3");
         assert(td[0].title == "Repasar integrales");
         assert(td[0].subject == "Cálculo1"); // truncated to 8 UTF-8 chars
-        assert(td[1].todoist_id == "abc1");
+        assert(td[1].sync_id == "abc1");
         assert(td[1].subject == "SCD");
 
         // Flat array fallback
         std::vector<TaskItem> td_flat;
-        assert(TodoistParser::parse("[{\"id\":\"f1\",\"content\":\"Plana\",\"labels\":[]}]", td_flat));
-        assert(td_flat.size() == 1 && td_flat[0].todoist_id == "f1");
+        assert(TaskSyncParser::parse("[{\"id\":\"f1\",\"content\":\"Plana\",\"labels\":[]}]", td_flat));
+        assert(td_flat.size() == 1 && td_flat[0].sync_id == "f1");
 
-        // URL encoder
-        assert(TodoistParser::url_encode("today | overdue") == "today%20%7C%20overdue");
-
-        // Storage round-trip & secret redaction
+        // Storage round-trip & secret redaction for tasks_sync_url
         AppConfig orig_cfg = Storage::default_config();
-        orig_cfg.todoist_token = "secret_td_token_123";
-        orig_cfg.todoist_filter = "today | overdue";
+        orig_cfg.tasks_sync_url = "https://script.google.com/macros/s/SECRET_ID/exec?key=SECRET_KEY";
         std::string red = Storage::serialize_config_redacted(orig_cfg);
-        assert(red.find("secret_td_token_123") == std::string::npos);
-        assert(red.find("\"todoist_token_set\": true") != std::string::npos);
+        assert(red.find("SECRET_ID") == std::string::npos);
+        assert(red.find("SECRET_KEY") == std::string::npos);
+        assert(red.find("\"tasks_sync_url\": \"https://script.google.com/***\"") != std::string::npos);
+        assert(red.find("\"tasks_sync_url_set\": true") != std::string::npos);
 
         AppConfig preserved = orig_cfg;
-        assert(Storage::deserialize_config_preserve_secrets("{\"todoist_filter\":\"#Uni\"}", preserved));
-        assert(preserved.todoist_token == "secret_td_token_123");
-        assert(preserved.todoist_filter == "#Uni");
-        assert(Storage::deserialize_config_preserve_secrets("{\"clear_todoist_token\":true}", preserved));
-        assert(preserved.todoist_token.empty());
+        assert(Storage::deserialize_config_preserve_secrets("{\"daily_goal_sessions\":8}", preserved));
+        assert(preserved.tasks_sync_url == orig_cfg.tasks_sync_url);
+        assert(preserved.daily_goal_sessions == 8);
+        assert(Storage::deserialize_config_preserve_secrets("{\"tasks_sync_url\":\"https://script.google.com/***\"}", preserved));
+        assert(preserved.tasks_sync_url == orig_cfg.tasks_sync_url);
+        assert(Storage::deserialize_config_preserve_secrets("{\"clear_tasks_sync_url\":true}", preserved));
+        assert(preserved.tasks_sync_url.empty());
 
         std::vector<TaskItem> task_rt = {{1, "Estudiar grafos", false, 3, "SCD", 5, "abc1"}};
         std::vector<TaskItem> task_loaded;
         assert(Storage::deserialize_tasks(Storage::serialize_tasks(task_rt), task_loaded));
-        assert(task_loaded.size() == 1 && task_loaded[0].todoist_id == "abc1");
+        assert(task_loaded.size() == 1 && task_loaded[0].sync_id == "abc1");
 
-        // Sync merges Todoist tasks while preserving completed_pomodoros/target_pomodoros & manual tasks
+        // Legacy todoist_id field deserializes into sync_id
+        std::vector<TaskItem> legacy_loaded;
+        assert(Storage::deserialize_tasks("[{\"id\":9,\"title\":\"Legada\",\"todoist_id\":\"leg99\"}]", legacy_loaded));
+        assert(legacy_loaded.size() == 1 && legacy_loaded[0].sync_id == "leg99");
+
+        // Sync merges Google Tasks while preserving completed_pomodoros/target_pomodoros & manual tasks
         MockHAL t_hal;
         t_hal.epoch = 1765735200ULL;
-        t_hal.todoist_response = td_json;
+        t_hal.tasks_response = td_json;
         AppController t_app(t_hal);
         t_app.init(false);
         AppConfig tc = t_app.config();
         tc.wifi_ssid = "Home";
-        tc.todoist_token = "tok_test";
+        tc.tasks_sync_url = "https://script.google.com/macros/s/TEST/exec?key=123";
         t_app.update_config(tc);
         t_app.update_tasks({
             {1, "Estudiar grafos", false, 2, "SCD", 4, "abc1"},
@@ -759,11 +764,11 @@ int main() {
         assert(t_app.trigger_sync_now());
         bool saw_abc1 = false, saw_manual = false;
         for (const auto& t : t_app.tasks()) {
-            if (t.todoist_id == "abc1") {
+            if (t.sync_id == "abc1") {
                 saw_abc1 = true;
                 assert(t.completed_pomodoros == 2 && t.target_pomodoros == 4);
             }
-            if (t.title == "Manual propia" && t.todoist_id.empty()) {
+            if (t.title == "Manual propia" && t.sync_id.empty()) {
                 saw_manual = true;
             }
         }

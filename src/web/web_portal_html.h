@@ -94,7 +94,7 @@ td.num,th.num{text-align:right}
         <input id="newTaskSubject" style="width:96px" maxlength="8" autocapitalize="characters" autocorrect="off" autocomplete="off" placeholder="Asig. (SO)" title="Asignatura opcional (máx. 8 caracteres)">
         <input id="newTaskTarget" type="number" min="0" max="20" style="width:82px" placeholder="Meta p" title="Meta de pomodoros (0-20)">
         <button class="btn" onclick="addTask()">Añadir</button>
-        <button class="btn sec" onclick="syncCalendar()">Sincronizar Todoist</button>
+        <button class="btn sec" onclick="syncCalendar()">Sincronizar Google Tasks</button>
       </div>
       <div id="taskList"></div>
     </div>
@@ -214,25 +214,19 @@ td.num,th.num{text-align:right}
         <label style="grid-column:1/-1">Filtro calendario (.ics, palabras clave separadas por coma)
           <input id="icalFilter" maxlength="200" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Examen, Entrega, Parcial">
         </label>
-        <label style="grid-column:1/-1">Todoist API Token (sincronización automática de tareas)
-          <div class="pw-wrap">
-            <input type="password" id="todoistToken" maxlength="128" autocapitalize="none" autocorrect="off" autocomplete="new-password" spellcheck="false" placeholder="Pega tu token de API de Todoist">
-            <button type="button" class="btn sec sm" id="toggleTdBtn" onclick="toggleTodoistToken()">Ver</button>
-          </div>
-          <label class="chk"><input type="checkbox" id="clearTodoistToken"> Borrar token de Todoist guardado</label>
-        </label>
-        <label style="grid-column:1/-1">Filtro Todoist (opcional, sintaxis de Todoist)
-          <input id="todoistFilter" maxlength="120" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="Ej. today | overdue  o  #Universidad">
+        <label style="grid-column:1/-1">Google Tasks URL (Apps Script https://script.google.com/...)
+          <input id="tasksSyncUrl" maxlength="512" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec?key=...">
+          <label class="chk"><input type="checkbox" id="clearTasksSyncUrl"> Borrar URL de Google Tasks guardada</label>
         </label>
       </div>
       <div class="row" style="margin-top:14px">
         <button class="btn" onclick="saveConfig()">Guardar ajustes</button>
-        <button class="btn sec" onclick="syncCalendar(true)">Sincronizar NTP + Calendario + Todoist</button>
+        <button class="btn sec" onclick="syncCalendar(true)">Sincronizar NTP + Calendario + Tareas</button>
         <button class="btn sec" onclick="exportBackup()">Backup JSON</button>
         <button class="btn sec" onclick="document.getElementById('backupFile').click()">Restaurar Backup JSON</button>
         <input type="file" id="backupFile" accept="application/json,.json" class="hidden" onchange="restoreBackup(this)">
       </div>
-      <div class="sub" style="margin-top:8px">El backup JSON omite la contraseña Wi-Fi, el token de Todoist y enmascara la URL .ics por seguridad.</div>
+      <div class="sub" style="margin-top:8px">El backup JSON omite la contraseña Wi-Fi y enmascara las URLs de calendario y Google Tasks por seguridad.</div>
     </div>
   </section>
 </div>
@@ -259,12 +253,6 @@ function showTab(id,btn){
 function toggleWifiPass(){
   const inp=document.getElementById('wifiPass');
   const btn=document.getElementById('togglePwBtn');
-  if(inp.type==='password'){inp.type='text';btn.textContent='Ocultar';}
-  else{inp.type='password';btn.textContent='Ver';}
-}
-function toggleTodoistToken(){
-  const inp=document.getElementById('todoistToken');
-  const btn=document.getElementById('toggleTdBtn');
   if(inp.type==='password'){inp.type='text';btn.textContent='Ocultar';}
   else{inp.type='password';btn.textContent='Ver';}
 }
@@ -346,11 +334,10 @@ function renderAll(){
   iu.placeholder=cfg.ical_url_set?(cfg.ical_url||'URL guardada'):'webcal://pXX-caldav.icloud.com/published/2/...';
   document.getElementById('clearIcalUrl').checked=false;
   document.getElementById('icalFilter').value=cfg.ical_filter_keywords||'';
-  const tt=document.getElementById('todoistToken');
-  tt.value='';
-  tt.placeholder=cfg.todoist_token_set?'•••••• (guardado)':'Pega tu token de API de Todoist';
-  document.getElementById('clearTodoistToken').checked=false;
-  document.getElementById('todoistFilter').value=cfg.todoist_filter||'';
+  const ts=document.getElementById('tasksSyncUrl');
+  ts.value='';
+  ts.placeholder=cfg.tasks_sync_url_set?(cfg.tasks_sync_url||'URL guardada'):'https://script.google.com/macros/s/.../exec?key=...';
+  document.getElementById('clearTasksSyncUrl').checked=false;
   // Tasks
   const tl=document.getElementById('taskList');
   tl.innerHTML=tasks.length?tasks.map((t,i)=>{
@@ -364,7 +351,7 @@ function renderAll(){
         <input type="checkbox" ${t.done?'checked':''} onchange="S.tasks[${i}].done=this.checked;saveTasks()">
         ${subj?`<span class="pill">[${esc(subj)}]</span>`:''}
         <span class="${t.done?'done':''}">${esc(t.title)}</span>
-        ${t.todoist_id?'<span class="pill">Todoist</span>':''}
+        ${t.sync_id?'<span class="pill">Google</span>':''}
         ${pTxt?`<span class="pill">${pTxt}</span>`:''}
       </label>
       <button class="btn sec sm" onclick="S.tasks.splice(${i},1);saveTasks()">Borrar</button>
@@ -477,7 +464,6 @@ async function saveConfig(){
     nightly_sync_enabled:document.getElementById('nightlySync').value==='true',
     nightly_sync_hour:(Number.isFinite(nh)&&nh>=0&&nh<=23)?nh:4,
     ical_filter_keywords:document.getElementById('icalFilter').value.trim(),
-    todoist_filter:document.getElementById('todoistFilter').value.trim(),
     wifi_ssid:document.getElementById('wifiSsid').value,
     profiles:S.config.profiles||[]
   };
@@ -491,10 +477,10 @@ async function saveConfig(){
   if(clearIu)payload.clear_ical_url=true;
   else if(newIu.length>0)payload.ical_url=newIu;
 
-  const clearTd=document.getElementById('clearTodoistToken').checked;
-  const newTd=document.getElementById('todoistToken').value.trim();
-  if(clearTd)payload.clear_todoist_token=true;
-  else if(newTd.length>0)payload.todoist_token=newTd;
+  const clearTs=document.getElementById('clearTasksSyncUrl').checked;
+  const newTs=document.getElementById('tasksSyncUrl').value.trim();
+  if(clearTs)payload.clear_tasks_sync_url=true;
+  else if(newTs.length>0)payload.tasks_sync_url=newTs;
 
   try{
     await apiPost('/api/config',payload);

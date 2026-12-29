@@ -43,9 +43,8 @@ public:
                           const std::string& wifi_pass,
                           const std::string& ical_url,
                           std::string& out_ics_payload,
-                          const std::string& todoist_token,
-                          const std::string& todoist_filter,
-                          std::string& out_todoist_json) override;
+                          const std::string& tasks_sync_url,
+                          std::string& out_tasks_json) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 
     void fast_forward_seconds(int64_t delta_sec);

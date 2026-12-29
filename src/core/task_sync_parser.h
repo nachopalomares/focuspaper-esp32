@@ -4,13 +4,12 @@
 #include "core/json_tiny.h"
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <string>
 #include <vector>
 
-// Zero-dependency Todoist API v1 JSON task parser and query encoder.
-// Supports both paginated {"results":[...],"next_cursor":...} and flat [...] arrays.
-namespace TodoistParser {
+// Zero-dependency JSON task parser for Google Tasks (via Apps Script web app)
+// or compatible endpoints. Supports both {"results":[...]} and flat [...] arrays.
+namespace TaskSyncParser {
 
 inline std::string utf8_truncate_chars(const std::string& s, size_t max_chars) {
     size_t i = 0;
@@ -53,24 +52,6 @@ inline std::string strip_ctrl(const std::string& s) {
         else if (c == '\n' || c == '\r' || c == '\t') out.push_back(' ');
     }
     return trim_ws(out);
-}
-
-inline std::string url_encode(const std::string& s) {
-    std::string out;
-    out.reserve(s.size() * 2);
-    for (unsigned char c : s) {
-        if ((c >= 'A' && c <= 'Z') ||
-            (c >= 'a' && c <= 'z') ||
-            (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(static_cast<char>(c));
-        } else {
-            char hex[4];
-            std::snprintf(hex, sizeof(hex), "%%%02X", static_cast<unsigned>(c));
-            out += hex;
-        }
-    }
-    return out;
 }
 
 inline bool parse_task_array(TinyJson::Reader& r, std::vector<TaskItem>& out_tasks) {
@@ -129,7 +110,7 @@ inline bool parse_task_array(TinyJson::Reader& r, std::vector<TaskItem>& out_tas
         content = utf8_truncate_bytes(strip_ctrl(content), 120);
         if (!completed && !content.empty()) {
             RankedTask rt;
-            rt.item.todoist_id = utf8_truncate_bytes(strip_ctrl(id), 64);
+            rt.item.sync_id = utf8_truncate_bytes(strip_ctrl(id), 64);
             rt.item.title = std::move(content);
             rt.item.subject = std::move(first_label);
             rt.item.done = false;
@@ -190,4 +171,4 @@ inline bool parse(const std::string& json, std::vector<TaskItem>& out_tasks) {
     return r.eof() && saw_results;
 }
 
-} // namespace TodoistParser
+} // namespace TaskSyncParser

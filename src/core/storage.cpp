@@ -12,9 +12,8 @@ constexpr size_t MAX_WIFI_SSID_LEN   = 32;
 constexpr size_t MAX_WIFI_PASS_LEN   = 64;
 constexpr size_t MAX_ICAL_URL_LEN    = 512;
 constexpr size_t MAX_ICAL_FILTER_LEN = 200;
-constexpr size_t MAX_TODOIST_TOKEN_LEN = 128;
-constexpr size_t MAX_TODOIST_FILTER_LEN = 120;
-constexpr size_t MAX_TODOIST_ID_LEN    = 64;
+constexpr size_t MAX_TASKS_SYNC_URL_LEN = 512;
+constexpr size_t MAX_SYNC_ID_LEN        = 64;
 constexpr size_t MAX_NAME_LEN        = 64;
 constexpr size_t MAX_TITLE_LEN       = 120;
 constexpr size_t MAX_SUBJECT_CHARS   = 8;
@@ -67,7 +66,17 @@ bool is_valid_ical_url(const std::string& url) {
     return url.size() > scheme_len;
 }
 
-std::string mask_ical_url(const std::string& url) {
+bool is_valid_https_url(const std::string& url, size_t max_len) {
+    if (url.empty()) return true;
+    if (url.size() > max_len) return false;
+    for (unsigned char c : url) {
+        if (c < 0x21 || c == 0x7F) return false;
+    }
+    if (!starts_with_ci(url, "https://")) return false;
+    return url.size() > 8;
+}
+
+std::string mask_url_host_prefix(const std::string& url) {
     if (url.empty()) return "";
     size_t scheme_end = url.find("://");
     if (scheme_end == std::string::npos) return "***";
@@ -79,7 +88,7 @@ std::string mask_ical_url(const std::string& url) {
     return url.substr(0, path_start) + "/***";
 }
 
-bool is_masked_ical_url(const std::string& url) {
+bool is_masked_url(const std::string& url) {
     return url == "***" || url.find("/***") != std::string::npos;
 }
 
@@ -113,8 +122,8 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
     bool clear_wifi_password = false;
     bool has_ical_url = false;
     bool clear_ical_url = false;
-    bool has_todoist_token = false;
-    bool clear_todoist_token = false;
+    bool has_tasks_sync_url = false;
+    bool clear_tasks_sync_url = false;
     std::vector<PomodoroProfile> parsed_profiles;
 
     while (!r.eof() && r.peek() != '}') {
@@ -149,13 +158,11 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
             has_ical_url = true;
         } else if (key == "ical_filter_keywords") {
             if (!r.read_string(parsed.ical_filter_keywords)) return false;
-        } else if (key == "todoist_token") {
-            if (!r.read_string(parsed.todoist_token)) return false;
-            has_todoist_token = true;
-        } else if (key == "clear_todoist_token") {
-            if (!r.read_bool(clear_todoist_token)) return false;
-        } else if (key == "todoist_filter") {
-            if (!r.read_string(parsed.todoist_filter)) return false;
+        } else if (key == "tasks_sync_url") {
+            if (!r.read_string(parsed.tasks_sync_url)) return false;
+            has_tasks_sync_url = true;
+        } else if (key == "clear_tasks_sync_url") {
+            if (!r.read_bool(clear_tasks_sync_url)) return false;
         } else if (key == "wifi_ssid") {
             if (!r.read_string(parsed.wifi_ssid)) return false;
         } else if (key == "wifi_password") {
@@ -224,14 +231,14 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
 
         if (clear_ical_url) {
             parsed.ical_url.clear();
-        } else if (!has_ical_url || parsed.ical_url.empty() || is_masked_ical_url(parsed.ical_url)) {
+        } else if (!has_ical_url || parsed.ical_url.empty() || is_masked_url(parsed.ical_url)) {
             parsed.ical_url = prev.ical_url;
         }
 
-        if (clear_todoist_token) {
-            parsed.todoist_token.clear();
-        } else if (!has_todoist_token || parsed.todoist_token.empty()) {
-            parsed.todoist_token = prev.todoist_token;
+        if (clear_tasks_sync_url) {
+            parsed.tasks_sync_url.clear();
+        } else if (!has_tasks_sync_url || parsed.tasks_sync_url.empty() || is_masked_url(parsed.tasks_sync_url)) {
+            parsed.tasks_sync_url = prev.tasks_sync_url;
         }
     }
 
@@ -242,12 +249,7 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
         has_ctrl_chars(parsed.ical_filter_keywords)) {
         return false;
     }
-    if (parsed.todoist_token.size() > MAX_TODOIST_TOKEN_LEN ||
-        has_ctrl_chars(parsed.todoist_token)) {
-        return false;
-    }
-    if (parsed.todoist_filter.size() > MAX_TODOIST_FILTER_LEN ||
-        has_ctrl_chars(parsed.todoist_filter)) {
+    if (!is_valid_https_url(parsed.tasks_sync_url, MAX_TASKS_SYNC_URL_LEN)) {
         return false;
     }
 
@@ -288,15 +290,15 @@ std::string serialize_config_common(const AppConfig& cfg, bool redacted) {
     os << "  \"nightly_sync_enabled\": " << (cfg.nightly_sync_enabled ? "true" : "false") << ",\n";
     os << "  \"nightly_sync_hour\": " << cfg.nightly_sync_hour << ",\n";
     os << "  \"ical_filter_keywords\": \"" << TinyJson::escape(cfg.ical_filter_keywords) << "\",\n";
-    os << "  \"todoist_filter\": \"" << TinyJson::escape(cfg.todoist_filter) << "\",\n";
     if (redacted) {
-        os << "  \"todoist_token_set\": " << (cfg.todoist_token.empty() ? "false" : "true") << ",\n";
-        os << "  \"ical_url\": \"" << TinyJson::escape(mask_ical_url(cfg.ical_url)) << "\",\n";
+        os << "  \"tasks_sync_url\": \"" << TinyJson::escape(mask_url_host_prefix(cfg.tasks_sync_url)) << "\",\n";
+        os << "  \"tasks_sync_url_set\": " << (cfg.tasks_sync_url.empty() ? "false" : "true") << ",\n";
+        os << "  \"ical_url\": \"" << TinyJson::escape(mask_url_host_prefix(cfg.ical_url)) << "\",\n";
         os << "  \"ical_url_set\": " << (cfg.ical_url.empty() ? "false" : "true") << ",\n";
         os << "  \"wifi_ssid\": \"" << TinyJson::escape(cfg.wifi_ssid) << "\",\n";
         os << "  \"wifi_password_set\": " << (cfg.wifi_password.empty() ? "false" : "true") << ",\n";
     } else {
-        os << "  \"todoist_token\": \"" << TinyJson::escape(cfg.todoist_token) << "\",\n";
+        os << "  \"tasks_sync_url\": \"" << TinyJson::escape(cfg.tasks_sync_url) << "\",\n";
         os << "  \"ical_url\": \"" << TinyJson::escape(cfg.ical_url) << "\",\n";
         os << "  \"wifi_ssid\": \"" << TinyJson::escape(cfg.wifi_ssid) << "\",\n";
         os << "  \"wifi_password\": \"" << TinyJson::escape(cfg.wifi_password) << "\",\n";
@@ -339,10 +341,10 @@ AppConfig default_config() {
 
 std::vector<TaskItem> default_tasks() {
     return {
-        {1, "Resumir tema 4 y apuntes", false, 0, "", 0},
-        {2, "Resolver 10 ejercicios clave", false, 0, "", 0},
-        {3, "Repasar tarjetas de memoria", false, 0, "", 0},
-        {4, "Planificar sesión de mañana", false, 0, "", 0}
+        {1, "Resumir tema 4 y apuntes", false, 0, "", 0, ""},
+        {2, "Resolver 10 ejercicios clave", false, 0, "", 0, ""},
+        {3, "Repasar tarjetas de memoria", false, 0, "", 0, ""},
+        {4, "Planificar sesión de mañana", false, 0, "", 0, ""}
     };
 }
 
@@ -428,8 +430,8 @@ std::string serialize_tasks(const std::vector<TaskItem>& tasks) {
            << "\",\"done\":" << (t.done ? "true" : "false")
            << ",\"completed_pomodoros\":" << t.completed_pomodoros
            << ",\"target_pomodoros\":" << t.target_pomodoros;
-        if (!t.todoist_id.empty()) {
-            os << ",\"todoist_id\":\"" << TinyJson::escape(t.todoist_id) << "\"";
+        if (!t.sync_id.empty()) {
+            os << ",\"sync_id\":\"" << TinyJson::escape(t.sync_id) << "\"";
         }
         os << "}";
         if (i + 1 < tasks.size()) os << ",";
@@ -464,8 +466,8 @@ bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
                 if (!r.read_int(t.completed_pomodoros)) return false;
             } else if (k == "target_pomodoros") {
                 if (!r.read_int(t.target_pomodoros)) return false;
-            } else if (k == "todoist_id") {
-                if (!r.read_string(t.todoist_id)) return false;
+            } else if (k == "sync_id" || k == "todoist_id") {
+                if (!r.read_string(t.sync_id)) return false;
             } else {
                 r.skip_value();
             }
@@ -477,7 +479,7 @@ bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
             has_ctrl_chars(t.subject)) {
             return false;
         }
-        if (t.todoist_id.size() > MAX_TODOIST_ID_LEN || has_ctrl_chars(t.todoist_id)) {
+        if (t.sync_id.size() > MAX_SYNC_ID_LEN || has_ctrl_chars(t.sync_id)) {
             return false;
         }
         if (t.completed_pomodoros < 0) t.completed_pomodoros = 0;

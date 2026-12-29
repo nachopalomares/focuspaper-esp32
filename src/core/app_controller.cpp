@@ -2,7 +2,7 @@
 #include "config_pins.h"
 #include "core/ics_parser.h"
 #include "core/storage.h"
-#include "core/todoist_parser.h"
+#include "core/task_sync_parser.h"
 #include <algorithm>
 
 AppController::AppController(IPlatformHAL& hal) : hal_(hal) {}
@@ -807,11 +807,10 @@ void AppController::touch_web_activity() {
 
 bool AppController::trigger_sync_now() {
     std::string ics_raw;
-    std::string todoist_raw;
+    std::string tasks_raw;
     bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
                                     config_.ical_url, ics_raw,
-                                    config_.todoist_token, config_.todoist_filter,
-                                    todoist_raw);
+                                    config_.tasks_sync_url, tasks_raw);
     datetime_ = hal_.get_datetime();
     if (ok) {
         state_.last_nightly_sync_day_key = datetime_.day_key();
@@ -864,15 +863,15 @@ bool AppController::trigger_sync_now() {
         Storage::save_deadlines(hal_, deadlines_);
     }
 
-    if (ok && !config_.todoist_token.empty() && !todoist_raw.empty()) {
+    if (ok && !config_.tasks_sync_url.empty() && !tasks_raw.empty()) {
         std::vector<TaskItem> parsed_tasks;
-        if (TodoistParser::parse(todoist_raw, parsed_tasks)) {
+        if (TaskSyncParser::parse(tasks_raw, parsed_tasks)) {
             std::vector<TaskItem> merged_tasks;
             uint32_t next_id = 1;
             auto match_existing = [&](const TaskItem& incoming) -> const TaskItem* {
-                if (!incoming.todoist_id.empty()) {
+                if (!incoming.sync_id.empty()) {
                     for (const auto& ex : tasks_) {
-                        if (!ex.todoist_id.empty() && ex.todoist_id == incoming.todoist_id) return &ex;
+                        if (!ex.sync_id.empty() && ex.sync_id == incoming.sync_id) return &ex;
                     }
                 }
                 std::string in_low = IcsParser::to_lower_utf8(incoming.title);
@@ -893,9 +892,9 @@ bool AppController::trigger_sync_now() {
                 merged_tasks.push_back(std::move(pt));
             }
 
-            // Preserve manual (non-Todoist) tasks whose title doesn't collide with synced ones
+            // Preserve manual (non-synced) tasks whose title doesn't collide with synced ones
             for (const auto& ex : tasks_) {
-                if (!ex.todoist_id.empty()) continue;
+                if (!ex.sync_id.empty()) continue;
                 std::string ex_low = IcsParser::to_lower_utf8(ex.title);
                 bool dup = false;
                 for (const auto& mt : merged_tasks) {
