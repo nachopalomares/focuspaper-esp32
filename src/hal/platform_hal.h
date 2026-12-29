@@ -89,11 +89,14 @@ public:
     virtual void stop_web_portal() = 0;
     virtual NetworkInfo get_network_info() = 0;
 
-    // Brief (~4s) Wi-Fi sync: NTP clock + optional iCloud .ics calendar fetch
+    // Brief (~4s) Wi-Fi sync: NTP clock + optional iCloud .ics calendar + optional Todoist API v1 tasks
     virtual bool run_nightly_sync(const std::string& wifi_ssid,
                                   const std::string& wifi_pass,
                                   const std::string& ical_url,
-                                  std::string& out_ics_payload) = 0;
+                                  std::string& out_ics_payload,
+                                  const std::string& todoist_token,
+                                  const std::string& todoist_filter,
+                                  std::string& out_todoist_json) = 0;
 
     // Power & deep sleep scheduling
     virtual void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) = 0;

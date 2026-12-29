@@ -43,5 +43,5 @@ namespace DisplaySpec {
     constexpr int HEIGHT = 122;
     constexpr int ROW_BYTES = (WIDTH + 7) / 8;        // 32 bytes/row (standard GFX 1-bit alignment)
     constexpr int BUFFER_BYTES = ROW_BYTES * HEIGHT;  // 3,904 bytes (< 4 KB RAM!)
-    constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 6;
+    constexpr int FULL_REFRESH_EVERY_N_PARTIALS = 5;
 }

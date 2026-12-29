@@ -204,8 +204,12 @@ NetworkInfo SimPlatform::get_network_info() {
 
 bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::string&,
                                    const std::string& ical_url,
-                                   std::string& out_ics_payload) {
+                                   std::string& out_ics_payload,
+                                   const std::string& todoist_token,
+                                   const std::string&,
+                                   std::string& out_todoist_json) {
     out_ics_payload.clear();
+    out_todoist_json.clear();
     if (wifi_ssid.empty()) {
         last_event_text_ = "Falta SSID Wi-Fi para sincronizar";
         last_event_ms_ = SDL_GetTicks();
@@ -251,6 +255,9 @@ bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::stri
     } else {
         last_event_text_ = "Sync nocturna NTP OK (sin URL .ics)";
         std::cout << "[SIM] Sync nocturna simulada: hora NTP sincronizada\n";
+    }
+    if (!todoist_token.empty()) {
+        std::cout << "[SIM] Todoist sync omitida en simulador local (usa la placa ESP32-S3 para HTTPS Bearer)\n";
     }
     last_event_ms_ = SDL_GetTicks();
     return ok;

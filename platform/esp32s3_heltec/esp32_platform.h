@@ -35,7 +35,10 @@ public:
     bool run_nightly_sync(const std::string& wifi_ssid,
                           const std::string& wifi_pass,
                           const std::string& ical_url,
-                          std::string& out_ics_payload) override;
+                          std::string& out_ics_payload,
+                          const std::string& todoist_token,
+                          const std::string& todoist_filter,
+                          std::string& out_todoist_json) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 
 private:

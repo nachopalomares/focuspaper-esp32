@@ -89,7 +89,7 @@
 ### Paper-First e-Ink Design & Power
 - **Native 1-bit *paper-first* UI:** selections use a white background, **double border + 4 px left bar**, and crisp black `UI_BOLD` text (minimizing ghosting and eliminating white-on-black ink bleed). All inverted labels enforce `UI_BOLD` over a **3,904-byte** framebuffer with proportional Spanish/Latin UTF-8 bitmap fonts.
 - **End-of-Day Hibernate (`Fin de jornada`) & Flexible Streak:** triggers manually or after idle timeout (persisted across deep sleep in RTC RAM), displaying a frozen Bonsai summary, next exam/deadline, and **`Tomorrow:`** first pending task before entering **indefinite deep sleep (~20 µA)**. Includes configurable grace days (`0 / 1 / 2`).
-- **Apple Calendar (`.ics` / `webcal://`) sync:** streams upcoming events over **verified TLS (`esp_crt_bundle_attach`)** with **keyword filtering** (`ical_filter_keywords`), **`RRULE:FREQ=WEEKLY`** expansion (`INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`), and UTC → CET/CEST conversion.
+- **Apple Calendar (`.ics` / `webcal://`) & Todoist API v1 sync:** streams upcoming events and tasks over **verified TLS (`esp_crt_bundle_attach`)** with **keyword filtering** (`ical_filter_keywords`), **`RRULE:FREQ=WEEKLY`** expansion (`INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`), UTC → CET/CEST conversion, and Todoist labels mapped to `[SUBJ]` tags while preserving Pomodoro progress.
 
 ### Local Web Portal & Security
 - **Secured AP provisioning (`FocusPaper-Setup`):** generates a random **WPA2 password** shown on-screen with a **captive DNS portal** and **dual QR codes** (press **`1x`** to toggle between **Wi-Fi QR** and **Portal QR**).

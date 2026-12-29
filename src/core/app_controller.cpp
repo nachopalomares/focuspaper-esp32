@@ -2,6 +2,7 @@
 #include "config_pins.h"
 #include "core/ics_parser.h"
 #include "core/storage.h"
+#include "core/todoist_parser.h"
 #include <algorithm>
 
 AppController::AppController(IPlatformHAL& hal) : hal_(hal) {}
@@ -797,10 +798,20 @@ void AppController::select_task(int idx) {
     mark_dirty(false);
 }
 
+void AppController::touch_web_activity() {
+    if (state_.screen != ScreenMode::WEB_CONFIG) return;
+    uint64_t now = hal_.get_epoch_seconds();
+    state_.web_started_epoch = now;
+    state_.last_activity_epoch = now;
+}
+
 bool AppController::trigger_sync_now() {
     std::string ics_raw;
+    std::string todoist_raw;
     bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
-                                    config_.ical_url, ics_raw);
+                                    config_.ical_url, ics_raw,
+                                    config_.todoist_token, config_.todoist_filter,
+                                    todoist_raw);
     datetime_ = hal_.get_datetime();
     if (ok) {
         state_.last_nightly_sync_day_key = datetime_.day_key();
@@ -851,6 +862,59 @@ bool AppController::trigger_sync_now() {
         deadlines_ = std::move(merged);
         clamp_indices();
         Storage::save_deadlines(hal_, deadlines_);
+    }
+
+    if (ok && !config_.todoist_token.empty() && !todoist_raw.empty()) {
+        std::vector<TaskItem> parsed_tasks;
+        if (TodoistParser::parse(todoist_raw, parsed_tasks)) {
+            std::vector<TaskItem> merged_tasks;
+            uint32_t next_id = 1;
+            auto match_existing = [&](const TaskItem& incoming) -> const TaskItem* {
+                if (!incoming.todoist_id.empty()) {
+                    for (const auto& ex : tasks_) {
+                        if (!ex.todoist_id.empty() && ex.todoist_id == incoming.todoist_id) return &ex;
+                    }
+                }
+                std::string in_low = IcsParser::to_lower_utf8(incoming.title);
+                for (const auto& ex : tasks_) {
+                    if (IcsParser::to_lower_utf8(ex.title) == in_low) return &ex;
+                }
+                return nullptr;
+            };
+
+            for (auto& pt : parsed_tasks) {
+                const TaskItem* ex = match_existing(pt);
+                if (ex) {
+                    pt.completed_pomodoros = ex->completed_pomodoros;
+                    pt.target_pomodoros = ex->target_pomodoros;
+                    if (pt.subject.empty()) pt.subject = ex->subject;
+                }
+                pt.id = next_id++;
+                merged_tasks.push_back(std::move(pt));
+            }
+
+            // Preserve manual (non-Todoist) tasks whose title doesn't collide with synced ones
+            for (const auto& ex : tasks_) {
+                if (!ex.todoist_id.empty()) continue;
+                std::string ex_low = IcsParser::to_lower_utf8(ex.title);
+                bool dup = false;
+                for (const auto& mt : merged_tasks) {
+                    if (IcsParser::to_lower_utf8(mt.title) == ex_low) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup && merged_tasks.size() < 24) {
+                    TaskItem keep = ex;
+                    keep.id = next_id++;
+                    merged_tasks.push_back(std::move(keep));
+                }
+            }
+
+            tasks_ = std::move(merged_tasks);
+            clamp_indices();
+            Storage::save_tasks(hal_, tasks_);
+        }
     }
 
     sensors_ = hal_.read_sensors();

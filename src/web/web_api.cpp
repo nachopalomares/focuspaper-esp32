@@ -179,6 +179,9 @@ HttpResponse handle_request(AppController& app,
         return {204, "image/x-icon", ""};
     }
 
+    // Keep local portal alive while the user is actively interacting with it
+    app.touch_web_activity();
+
     if ((path == "/" || path == "/index.html") && (method == "GET" || method == "HEAD")) {
         return {200, "text/html; charset=utf-8", (method == "HEAD") ? "" : WEB_PORTAL_HTML};
     }

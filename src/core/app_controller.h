@@ -29,6 +29,7 @@ public:
     void cancel_session();
     void skip_break();
     void toggle_web_portal();
+    void touch_web_activity();
     void next_quote();
     void cycle_profile();
     void step_edit_field();

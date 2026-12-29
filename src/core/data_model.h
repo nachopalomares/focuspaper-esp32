@@ -19,6 +19,7 @@ struct TaskItem {
     int completed_pomodoros = 0;
     std::string subject;          // Optional short subject tag (max 8 chars, e.g. "SO")
     int target_pomodoros = 0;     // Optional target (0..20, 0 = unset)
+    std::string todoist_id;       // Optional Todoist API v1 string ID for synced tasks
 };
 
 struct DeadlineItem {
@@ -69,6 +70,8 @@ struct AppConfig {
     int nightly_sync_hour = 4;       // 04:00 AM
     std::string ical_url;            // webcal:// or https:// iCloud public calendar (.ics)
     std::string ical_filter_keywords;// Optional CSV keywords to filter calendar events (max 200 chars)
+    std::string todoist_token;       // Optional Todoist API v1 personal bearer token (secret)
+    std::string todoist_filter;      // Optional Todoist filter query (e.g. "today | overdue")
 
     std::string wifi_ssid;
     std::string wifi_password;

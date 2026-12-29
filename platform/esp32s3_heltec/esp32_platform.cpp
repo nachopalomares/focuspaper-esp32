@@ -3,6 +3,7 @@
 #include "esp32_platform.h"
 #include "config_pins.h"
 #include "core/ics_parser.h"
+#include "core/todoist_parser.h"
 #include "web/web_api.h"
 #include "web/web_portal_html.h"
 
@@ -48,6 +49,8 @@ constexpr uint32_t RTC_VERSION = 2u;
 constexpr size_t MAX_FILE_BYTES = 131072u;   // 128 KB cap for LittleFS reads/writes
 constexpr size_t MAX_POST_BYTES = 65536u;    // 64 KB cap for HTTP POST body
 constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics payload
+constexpr size_t MAX_TODOIST_BYTES = 65536u; // 64 KB streaming cap for Todoist API v1 JSON
+constexpr uint32_t RTC_FB_MAGIC = 0xF0C5FB01u;
 
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
 
@@ -90,6 +93,25 @@ struct RtcPayload {
 
 RTC_DATA_ATTR RtcPayload g_rtc_state = {0, 0, 0, {}};
 
+struct RtcFramebuffer {
+    uint32_t magic;
+    uint32_t crc32;
+    uint8_t buf[DisplaySpec::BUFFER_BYTES];
+};
+
+RTC_DATA_ATTR RtcFramebuffer g_rtc_fb = {0, 0, {}};
+
+bool rtc_fb_valid(const RtcFramebuffer& fb) {
+    return fb.magic == RTC_FB_MAGIC &&
+           fb.crc32 == crc32_compute(fb.buf, sizeof(fb.buf));
+}
+
+void save_rtc_fb(const uint8_t* src) {
+    std::memcpy(g_rtc_fb.buf, src, sizeof(g_rtc_fb.buf));
+    g_rtc_fb.magic = RTC_FB_MAGIC;
+    g_rtc_fb.crc32 = crc32_compute(g_rtc_fb.buf, sizeof(g_rtc_fb.buf));
+}
+
 uint32_t rtc_expected_crc(const RtcPayload& p) {
     return crc32_compute(reinterpret_cast<const uint8_t*>(&p.state), sizeof(p.state));
 }
@@ -101,14 +123,31 @@ bool rtc_payload_valid(const RtcPayload& p) {
 }
 
 #if HELTEC_WP_REV == 12
-EInkDisplay_WirelessPaperV1_2 g_epd;
+using BaseEpdType = EInkDisplay_WirelessPaperV1_2;
 #elif HELTEC_WP_REV == 111
-EInkDisplay_WirelessPaperV1_1_1 g_epd;
+using BaseEpdType = EInkDisplay_WirelessPaperV1_1_1;
 #elif HELTEC_WP_REV == 11
-EInkDisplay_WirelessPaperV1_1 g_epd;
+using BaseEpdType = EInkDisplay_WirelessPaperV1_1;
 #else
-EInkDisplay_WirelessPaperV1 g_epd;
+using BaseEpdType = EInkDisplay_WirelessPaperV1;
 #endif
+
+class FocusPaperEpd : public BaseEpdType {
+public:
+    // Quietly seed the panel's 0x26 previous-frame RAM after deep sleep so
+    // the next differential partial refresh produces zero full-screen flash
+    // and zero overlapped ink.
+    void seed_previous_frame(const uint8_t* prev_fb) {
+        fastmodeOn(false);
+        drawBitmap(0, 0, prev_fb, DisplaySpec::WIDTH, DisplaySpec::HEIGHT, WHITE, BLACK);
+        fastmode_secondpass = true;
+        writePage();
+        endImageTxQuiet();
+        fastmode_secondpass = false;
+    }
+};
+
+FocusPaperEpd g_epd;
 
 WebServer g_server(80);
 DNSServer g_dns;
@@ -434,9 +473,6 @@ bool Esp32HeltecPlatform::load_rtc_state(SessionState& st) {
 
 void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_refresh) {
     if (!epd_initialized_) {
-        // Vext was cut during deep sleep, so the panel lost its 0x26 old-frame RAM.
-        // Force a clean full refresh on the first draw after wakeup to avoid overlapped ink.
-        full_refresh = true;
         // Enable Vext power rail (GPIO 45 LOW = ON) once per awake cycle
         pinMode(Pins::VEXT_PWR, OUTPUT);
         digitalWrite(Pins::VEXT_PWR, LOW);
@@ -445,6 +481,14 @@ void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_re
         g_epd.setRotation(1);
         epd_initialized_ = true;
         epd_fastmode_ = -1;
+        // If we have a CRC-verified previous frame in RTC RAM and this is a partial refresh,
+        // quietly reload controller 0x26 RAM so ticks stay flicker-free without overlapping ink.
+        if (!full_refresh && rtc_fb_valid(g_rtc_fb)) {
+            g_epd.seed_previous_frame(g_rtc_fb.buf);
+            epd_fastmode_ = 1;
+        } else {
+            full_refresh = true;
+        }
     }
 
     // Only switch fastmode when needed to avoid unnecessary hardware resets on every partial frame.
@@ -467,6 +511,7 @@ void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_re
     g_epd_busy = true;
     g_epd.update();
     g_epd_busy = false;
+    save_rtc_fb(framebuffer);
     uint32_t post_ms = millis();
     if (digitalRead(Pins::BTN_PRG) == LOW && !g_prg.down) {
         g_prg.raw_down = true;
@@ -627,7 +672,7 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
         WiFi.begin(g_web_app->config().wifi_ssid.c_str(),
                    g_web_app->config().wifi_password.c_str());
         uint32_t t0 = millis();
-        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000) {
+        while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
             delay(100);
         }
         sta_ok = (WiFi.status() == WL_CONNECTED);
@@ -706,8 +751,12 @@ NetworkInfo Esp32HeltecPlatform::get_network_info() {
 bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                                            const std::string& wifi_pass,
                                            const std::string& ical_url,
-                                           std::string& out_ics_payload) {
+                                           std::string& out_ics_payload,
+                                           const std::string& todoist_token,
+                                           const std::string& todoist_filter,
+                                           std::string& out_todoist_json) {
     out_ics_payload.clear();
+    out_todoist_json.clear();
     if (wifi_ssid.empty()) return false;
 
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
@@ -729,6 +778,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     bool wifi_ok = (WiFi.status() == WL_CONNECTED);
     bool ntp_ok = false;
     bool ics_ok = true;
+    bool todoist_ok = true;
 
     if (wifi_ok) {
         // 1. Sync internal RTC via NTP (accept immediately if already synced)
@@ -790,6 +840,51 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                 }
             }
         }
+
+        // 3. Fetch Todoist API v1 tasks over HTTPS (Bearer token, Amazon Root CA 1 in bundle)
+        if (!todoist_token.empty()) {
+            todoist_ok = false;
+            std::string turl = todoist_filter.empty()
+                ? "https://api.todoist.com/api/v1/tasks?limit=30"
+                : ("https://api.todoist.com/api/v1/tasks/filter?filter=" +
+                   TodoistParser::url_encode(todoist_filter) + "&limit=30");
+            std::string auth = "Bearer " + todoist_token;
+
+            IcsStreamCtx ctx;
+            ctx.out = &out_todoist_json;
+            ctx.max_bytes = MAX_TODOIST_BYTES;
+            ctx.overflow = false;
+
+            auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
+            cfg->url = turl.c_str();
+            cfg->event_handler = ics_http_event_handler;
+            cfg->user_data = &ctx;
+            cfg->crt_bundle_attach = esp_crt_bundle_attach;
+            cfg->timeout_ms = 12000;
+            cfg->max_redirection_count = 3;
+            cfg->disable_auto_redirect = false;
+            cfg->buffer_size = 4096;
+            cfg->buffer_size_tx = 1024;
+
+            esp_http_client_handle_t client = esp_http_client_init(cfg.get());
+            if (client) {
+                esp_http_client_set_header(client, "Authorization", auth.c_str());
+                esp_http_client_set_header(client, "Accept", "application/json");
+                esp_err_t err = esp_http_client_perform(client);
+                int status = esp_http_client_get_status_code(client);
+                esp_http_client_cleanup(client);
+                Serial.printf("[SYNC] todoist err=%d status=%d bytes=%u overflow=%d\n",
+                              static_cast<int>(err),
+                              status,
+                              static_cast<unsigned>(out_todoist_json.size()),
+                              ctx.overflow ? 1 : 0);
+                if (err == ESP_OK && status == 200 && !ctx.overflow) {
+                    todoist_ok = true;
+                } else {
+                    out_todoist_json.clear();
+                }
+            }
+        }
     } else {
         Serial.printf("[SYNC] wifi=0 ntp=0 epoch=%ld\n", static_cast<long>(time(nullptr)));
     }
@@ -798,7 +893,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         WiFi.disconnect(false);
         WiFi.mode(WIFI_OFF);
     }
-    return wifi_ok && ntp_ok && ics_ok;
+    return wifi_ok && ntp_ok && ics_ok && todoist_ok;
 }
 
 void Esp32HeltecPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {

@@ -2,6 +2,7 @@
 #include "core/ics_parser.h"
 #include "core/json_tiny.h"
 #include "core/storage.h"
+#include "core/todoist_parser.h"
 #include "ui/canvas_1bit.h"
 #include "ui/qr_tiny.h"
 #include "ui/ui_renderer.h"
@@ -52,10 +53,16 @@ public:
     NetworkInfo get_network_info() override {
         return {web_on, true, "FocusPaper-Setup", "testpass", "192.168.4.1", "http://192.168.4.1"};
     }
+    std::string todoist_response;
+
     bool run_nightly_sync(const std::string&, const std::string&,
-                          const std::string& ical_url, std::string& out_ics) override {
+                          const std::string& ical_url, std::string& out_ics,
+                          const std::string& todoist_token, const std::string&,
+                          std::string& out_todoist) override {
         nightly_syncs++;
+        out_todoist.clear();
         if (!sync_should_succeed) return false;
+        if (!todoist_token.empty()) out_todoist = todoist_response;
         if (!ical_url.empty()) {
             out_ics =
                 "BEGIN:VCALENDAR\r\n"
@@ -687,6 +694,89 @@ int main() {
         assert(s_app.state().screen == ScreenMode::WEB_CONFIG);
         s_app.toggle_web_portal();
         assert(s_app.state().screen == ScreenMode::IDLE);
+    }
+
+    // 26. Todoist API v1 parser, secret redaction, merge preserving pomodoros, and web activity touch
+    {
+        std::vector<TaskItem> td;
+        const std::string td_json =
+            "{\"results\":["
+            "{\"id\":\"abc1\",\"content\":\"Estudiar grafos\",\"labels\":[\"SCD\",\"examen\"],\"checked\":false,\"priority\":2},"
+            "{\"id\":\"abc2\",\"content\":\"Hecha ya\",\"labels\":[\"DBA\"],\"checked\":true,\"priority\":4},"
+            "{\"id\":\"abc3\",\"content\":\"Repasar integrales\",\"labels\":[\"Cálculo1234\"],\"checked\":false,\"priority\":4}"
+            "],\"next_cursor\":null}";
+        assert(TodoistParser::parse(td_json, td));
+        assert(td.size() == 2);
+        // Sorted by priority descending: priority 4 first, priority 2 second
+        assert(td[0].todoist_id == "abc3");
+        assert(td[0].title == "Repasar integrales");
+        assert(td[0].subject == "Cálculo1"); // truncated to 8 UTF-8 chars
+        assert(td[1].todoist_id == "abc1");
+        assert(td[1].subject == "SCD");
+
+        // Flat array fallback
+        std::vector<TaskItem> td_flat;
+        assert(TodoistParser::parse("[{\"id\":\"f1\",\"content\":\"Plana\",\"labels\":[]}]", td_flat));
+        assert(td_flat.size() == 1 && td_flat[0].todoist_id == "f1");
+
+        // URL encoder
+        assert(TodoistParser::url_encode("today | overdue") == "today%20%7C%20overdue");
+
+        // Storage round-trip & secret redaction
+        AppConfig orig_cfg = Storage::default_config();
+        orig_cfg.todoist_token = "secret_td_token_123";
+        orig_cfg.todoist_filter = "today | overdue";
+        std::string red = Storage::serialize_config_redacted(orig_cfg);
+        assert(red.find("secret_td_token_123") == std::string::npos);
+        assert(red.find("\"todoist_token_set\": true") != std::string::npos);
+
+        AppConfig preserved = orig_cfg;
+        assert(Storage::deserialize_config_preserve_secrets("{\"todoist_filter\":\"#Uni\"}", preserved));
+        assert(preserved.todoist_token == "secret_td_token_123");
+        assert(preserved.todoist_filter == "#Uni");
+        assert(Storage::deserialize_config_preserve_secrets("{\"clear_todoist_token\":true}", preserved));
+        assert(preserved.todoist_token.empty());
+
+        std::vector<TaskItem> task_rt = {{1, "Estudiar grafos", false, 3, "SCD", 5, "abc1"}};
+        std::vector<TaskItem> task_loaded;
+        assert(Storage::deserialize_tasks(Storage::serialize_tasks(task_rt), task_loaded));
+        assert(task_loaded.size() == 1 && task_loaded[0].todoist_id == "abc1");
+
+        // Sync merges Todoist tasks while preserving completed_pomodoros/target_pomodoros & manual tasks
+        MockHAL t_hal;
+        t_hal.epoch = 1765735200ULL;
+        t_hal.todoist_response = td_json;
+        AppController t_app(t_hal);
+        t_app.init(false);
+        AppConfig tc = t_app.config();
+        tc.wifi_ssid = "Home";
+        tc.todoist_token = "tok_test";
+        t_app.update_config(tc);
+        t_app.update_tasks({
+            {1, "Estudiar grafos", false, 2, "SCD", 4, "abc1"},
+            {2, "Manual propia", false, 1, "GEN", 2, ""}
+        });
+        assert(t_app.trigger_sync_now());
+        bool saw_abc1 = false, saw_manual = false;
+        for (const auto& t : t_app.tasks()) {
+            if (t.todoist_id == "abc1") {
+                saw_abc1 = true;
+                assert(t.completed_pomodoros == 2 && t.target_pomodoros == 4);
+            }
+            if (t.title == "Manual propia" && t.todoist_id.empty()) {
+                saw_manual = true;
+            }
+        }
+        assert(saw_abc1 && saw_manual && t_app.tasks().size() == 3);
+
+        // Web API interaction refreshes web_started_epoch
+        t_app.toggle_web_portal();
+        uint64_t start_ep = t_app.state().web_started_epoch;
+        t_hal.epoch += 120;
+        auto resp = WebApi::handle_request(t_app, "GET", "/api/state", "");
+        assert(resp.status_code == 200);
+        assert(t_app.state().web_started_epoch == start_ep + 120);
+        t_app.toggle_web_portal();
     }
 
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";
