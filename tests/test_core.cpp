@@ -55,6 +55,11 @@ public:
     }
     std::string tasks_response;
     std::vector<std::string> last_completed_sync_ids;
+    std::function<void(SyncStage)> sync_cb;
+
+    void set_sync_progress_callback(std::function<void(SyncStage)> cb) override {
+        sync_cb = std::move(cb);
+    }
 
     bool run_nightly_sync(const std::string&, const std::string&,
                           const std::string& ical_url, std::string& out_ics,
@@ -64,7 +69,12 @@ public:
         nightly_syncs++;
         last_completed_sync_ids = completed_sync_ids;
         out_tasks.clear();
+        if (sync_cb) sync_cb(SyncStage::WIFI);
         if (!sync_should_succeed) return false;
+        if (sync_cb) sync_cb(SyncStage::NTP);
+        if ((!ical_url.empty() || !tasks_sync_url.empty()) && sync_cb) {
+            sync_cb(SyncStage::FETCHING);
+        }
         if (!tasks_sync_url.empty()) out_tasks = tasks_response;
         if (!ical_url.empty()) {
             out_ics =
@@ -874,6 +884,63 @@ int main() {
         auto ota_resp = WebApi::handle_request(b_app, "POST", "/api/ota", "");
         assert(ota_resp.status_code == 501);
         b_app.toggle_web_portal();
+    }
+
+    // 28. Manual 3x sync animation stages, rendering, confirmation auto-clear & error dismiss
+    {
+        MockHAL s_hal;
+        s_hal.epoch = 1765735200ULL;
+        s_hal.dt = {2026, 12, 30, 18, 35, 0, 2};
+        AppController s_app(s_hal);
+        s_app.init(false);
+        AppConfig sc = s_app.config();
+        sc.wifi_ssid = "Home";
+        sc.ical_url = "https://example.com/cal.ics";
+        s_app.update_config(sc);
+
+        std::vector<SyncStage> seen_stages;
+        Canvas1Bit s_canvas;
+        s_app.set_immediate_render_callback([&](bool) {
+            seen_stages.push_back(s_app.sync_stage());
+            UiRenderer::render(s_app, s_canvas);
+        });
+
+        // 3x on IDLE triggers visual sync animation & DONE_OK card
+        s_app.on_button({ButtonId::PRG, ButtonGesture::TRIPLE_PRESS});
+        assert(seen_stages.size() >= 3);
+        assert(seen_stages[0] == SyncStage::WIFI);
+        assert(seen_stages[1] == SyncStage::NTP);
+        assert(seen_stages[2] == SyncStage::FETCHING);
+        assert(s_app.sync_stage() == SyncStage::DONE_OK);
+        assert(s_app.recommended_power_hint() == PowerHint::LIGHT_SLEEP);
+        assert(s_app.recommended_sleep_seconds() == 2U);
+        UiRenderer::render(s_app, s_canvas);
+
+        // Auto-clears after 2s with a full refresh back to normal screen
+        bool req_full = false;
+        assert(s_app.consume_render_request(req_full));
+        s_hal.epoch += 2;
+        s_app.tick();
+        assert(s_app.sync_stage() == SyncStage::NONE);
+        assert(s_app.consume_render_request(req_full) && req_full == true);
+
+        // 3x on TASKS with failure shows DONE_ERROR and clears cleanly on button press
+        s_hal.sync_should_succeed = false;
+        s_app.mutable_state().screen = ScreenMode::TASKS;
+        s_app.on_button({ButtonId::PRG, ButtonGesture::TRIPLE_PRESS});
+        assert(s_app.sync_stage() == SyncStage::DONE_ERROR);
+        UiRenderer::render(s_app, s_canvas);
+
+        // Pressing a button dismisses DONE_ERROR immediately
+        s_app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
+        assert(s_app.sync_stage() == SyncStage::NONE);
+
+        // Also verifies DONE_ERROR auto-clears after 3s
+        s_app.on_button({ButtonId::PRG, ButtonGesture::TRIPLE_PRESS});
+        assert(s_app.sync_stage() == SyncStage::DONE_ERROR);
+        s_hal.epoch += 3;
+        s_app.tick();
+        assert(s_app.sync_stage() == SyncStage::NONE);
     }
 
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";

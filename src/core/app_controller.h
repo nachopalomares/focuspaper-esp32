@@ -2,6 +2,7 @@
 
 #include "core/data_model.h"
 #include "hal/platform_hal.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,8 +36,10 @@ public:
     void step_edit_field();
     void toggle_task_done(int idx);
     void select_task(int idx);
-    bool trigger_sync_now();
+    bool trigger_sync_now(bool show_ui = false);
     void enter_hibernate();
+    void set_immediate_render_callback(std::function<void(bool)> cb) { immediate_render_cb_ = std::move(cb); }
+    SyncStage sync_stage() const { return sync_stage_; }
 
     // Passive evolving Bonsai
     void open_bonsai_view(ScreenMode return_to);
@@ -112,4 +115,7 @@ private:
     DateTime datetime_;
     NetworkInfo net_info_;
     bool config_edit_dirty_ = false;
+    SyncStage sync_stage_ = SyncStage::NONE;
+    uint64_t sync_result_expires_epoch_ = 0;
+    std::function<void(bool)> immediate_render_cb_;
 };

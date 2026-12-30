@@ -875,6 +875,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     }
 
     bool was_portal = g_server_active;
+    if (sync_progress_cb_) sync_progress_cb_(SyncStage::WIFI);
     if (WiFi.status() != WL_CONNECTED) {
         WiFi.mode(was_portal ? WIFI_AP_STA : WIFI_STA);
         WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
@@ -891,6 +892,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
 
     if (wifi_ok) {
         // 1. Sync internal RTC via NTP (accept immediately if already synced)
+        if (sync_progress_cb_) sync_progress_cb_(SyncStage::NTP);
         if (time(nullptr) >= 1700000000) {
             ntp_ok = true;
         } else {
@@ -909,6 +911,10 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
                       wifi_ok ? 1 : 0,
                       ntp_ok ? 1 : 0,
                       static_cast<long>(time(nullptr)));
+
+        if ((!ical_url.empty() || !tasks_sync_url.empty()) && sync_progress_cb_) {
+            sync_progress_cb_(SyncStage::FETCHING);
+        }
 
         // 2. Fetch Apple iCloud calendar (.ics) over HTTPS with Mozilla root CA bundle
         if (!ical_url.empty()) {

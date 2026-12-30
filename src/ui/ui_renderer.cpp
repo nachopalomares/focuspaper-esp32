@@ -960,12 +960,106 @@ void render_hibernate(const AppController& app, Canvas1Bit& c) {
     }
 }
 
+void render_sync_overlay(const AppController& app, Canvas1Bit& c) {
+    SyncStage st = app.sync_stage();
+    const char* hdr = "SINCRONIZANDO";
+    const char* title = "Conectando Wi-Fi...";
+    std::string subtitle;
+    const char* footer = "Paso 1/3 · Wi-Fi";
+    int frame = 0;
+    int pct = 25;
+    bool is_error = false;
+
+    if (st == SyncStage::WIFI) {
+        hdr = "SINCRONIZANDO";
+        title = "Conectando Wi-Fi...";
+        subtitle = app.config().wifi_ssid.empty()
+            ? "Sin red Wi-Fi"
+            : Canvas1Bit::utf8_truncate_chars(app.config().wifi_ssid, 22);
+        footer = "Paso 1/3 · Wi-Fi";
+        frame = 0;
+        pct = 25;
+    } else if (st == SyncStage::NTP) {
+        hdr = "SINCRONIZANDO";
+        title = "Ajustando reloj...";
+        subtitle = "Sincronizando hora NTP";
+        footer = "Paso 2/3 · Hora";
+        frame = 1;
+        pct = 55;
+    } else if (st == SyncStage::FETCHING) {
+        hdr = "SINCRONIZANDO";
+        title = "Bajando datos...";
+        subtitle = "Calendario + Google Tasks";
+        footer = "Paso 3/3 · Nube";
+        frame = 2;
+        pct = 80;
+    } else if (st == SyncStage::DONE_OK) {
+        hdr = "SINCRONIZADO";
+        title = "¡Todo actualizado!";
+        int pending_tasks = 0;
+        for (const auto& t : app.tasks()) {
+            if (!t.done) pending_tasks++;
+        }
+        char sub_buf[48];
+        std::snprintf(sub_buf, sizeof(sub_buf), "%u entregas · %d tareas",
+                      static_cast<unsigned>(app.deadlines().size()), pending_tasks);
+        subtitle = sub_buf;
+        static char ok_foot[32];
+        if (app.last_datetime().year >= 2020) {
+            std::snprintf(ok_foot, sizeof(ok_foot), "Actualizado %02d:%02d",
+                          app.last_datetime().hour, app.last_datetime().minute);
+            footer = ok_foot;
+        } else {
+            footer = "Listo";
+        }
+        frame = 3;
+        pct = 100;
+    } else {
+        hdr = "ERROR SYNC";
+        title = "No se pudo sincronizar";
+        subtitle = "Revisa Wi-Fi o URLs";
+        footer = "Pulsa 3x para reintentar";
+        frame = 4;
+        pct = 0;
+        is_error = true;
+    }
+
+    draw_top_bar(c, hdr, "", app.last_sensors(), true);
+
+    // Outer subtle card framing
+    c.draw_round_rect(6, 22, W - 12, 92, 4, Canvas1Bit::BLACK);
+    PixelArt::draw_sync_icon(c, 16, 46, frame, 2, Canvas1Bit::BLACK);
+    draw_dotted_vline(c, 64, 30, 76, 3);
+
+    c.draw_text(72, 29, title, FontStyle::UI_BOLD, Canvas1Bit::BLACK);
+    c.draw_text(72, 48, subtitle, FontStyle::UI, Canvas1Bit::BLACK);
+
+    // Progress bar
+    const int bx = 72;
+    const int by = 71;
+    const int bw = 162;
+    const int bh = 12;
+    c.draw_round_rect(bx, by, bw, bh, 3, Canvas1Bit::BLACK);
+    if (is_error) {
+        c.draw_dotted_hline(bx + 4, by + bh / 2, bw - 8, 4, Canvas1Bit::BLACK);
+    } else if (pct > 0) {
+        int fw = ((bw - 4) * pct) / 100;
+        if (fw > 0) c.fill_round_rect(bx + 2, by + 2, fw, bh - 4, 2, Canvas1Bit::BLACK);
+    }
+
+    c.draw_text(72, 90, footer, FontStyle::UI, Canvas1Bit::BLACK);
+}
+
 } // namespace
 
 namespace UiRenderer {
 
 void render(const AppController& app, Canvas1Bit& canvas) {
     canvas.clear(Canvas1Bit::WHITE);
+    if (app.sync_stage() != SyncStage::NONE) {
+        render_sync_overlay(app, canvas);
+        return;
+    }
     switch (app.state().screen) {
         case ScreenMode::IDLE:            render_idle(app, canvas); break;
         case ScreenMode::MENU:            render_menu(app, canvas); break;

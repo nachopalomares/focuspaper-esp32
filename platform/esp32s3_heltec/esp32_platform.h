@@ -41,6 +41,9 @@ public:
                           const std::string& tasks_sync_url,
                           const std::vector<std::string>& completed_sync_ids,
                           std::string& out_tasks_json) override;
+    void set_sync_progress_callback(std::function<void(SyncStage)> cb) override {
+        sync_progress_cb_ = std::move(cb);
+    }
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 
 private:
@@ -59,6 +62,7 @@ private:
     int epd_fastmode_ = -1; // -1=unset, 0=full(fastmodeOff), 1=partial(fastmodeOn)
     bool timer_wakeup_ = false;
     bool last_wake_was_timer_ = false;
+    std::function<void(SyncStage)> sync_progress_cb_;
 };
 
 #endif // PLATFORM_SIMULATOR

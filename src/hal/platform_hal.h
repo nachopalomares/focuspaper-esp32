@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,15 @@ enum class PowerHint : uint8_t {
     WIFI_PORTAL      // ~110 mA local HTTP config portal active
 };
 
+enum class SyncStage : uint8_t {
+    NONE = 0,
+    WIFI,        // 25%: connecting Wi-Fi
+    NTP,         // 55%: syncing NTP clock
+    FETCHING,    // 80%: fetching Apple Calendar & Google Tasks
+    DONE_OK,     // 100%: synced confirmation card (~2s)
+    DONE_ERROR   // Error card (~3s)
+};
+
 // Minimal, zero-overhead Hardware Abstraction Layer shared by Mac Simulator & Heltec Wireless Paper
 class IPlatformHAL {
 public:
@@ -99,6 +109,9 @@ public:
                                   const std::string& tasks_sync_url,
                                   const std::vector<std::string>& completed_sync_ids,
                                   std::string& out_tasks_json) = 0;
+
+    // Optional progress callback during manual sync (for on-screen e-Paper animation)
+    virtual void set_sync_progress_callback(std::function<void(SyncStage)> cb) { (void)cb; }
 
     // Power & deep sleep scheduling
     virtual void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) = 0;

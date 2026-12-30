@@ -218,6 +218,16 @@ bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::stri
     }
 
     bool ok = true;
+    if (sync_progress_cb_) {
+        sync_progress_cb_(SyncStage::WIFI);
+        SDL_Delay(180);
+        sync_progress_cb_(SyncStage::NTP);
+        SDL_Delay(180);
+    }
+    if ((!ical_url.empty() || !tasks_sync_url.empty()) && sync_progress_cb_) {
+        sync_progress_cb_(SyncStage::FETCHING);
+        SDL_Delay(180);
+    }
     if (!ical_url.empty()) {
         std::string url = IcsParser::normalize_url(ical_url);
         // Require https:// after webcal:// normalization and block shell metacharacters

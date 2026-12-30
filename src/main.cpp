@@ -23,6 +23,11 @@ int main(int argc, char* argv[]) {
     AppController app(platform);
     Canvas1Bit canvas;
     app.init(false);
+    app.set_immediate_render_callback([&](bool full) {
+        UiRenderer::render(app, canvas);
+        platform.display_flush(canvas.data(), full);
+        platform.present_frame(app);
+    });
 
     std::cout << "=== FocusPaper Simulador — Heltec Wireless Paper (250x122, 1 botón) ===\n"
               << "Controles:\n"
@@ -83,6 +88,10 @@ void setup() {
     bool restored = g_platform.was_deep_sleep_wakeup() &&
                     g_platform.load_rtc_state(g_app.mutable_state());
     g_app.init(restored);
+    g_app.set_immediate_render_callback([](bool full) {
+        UiRenderer::render(g_app, g_canvas);
+        g_platform.display_flush(g_canvas.data(), full);
+    });
     render_and_flush();
 }
 

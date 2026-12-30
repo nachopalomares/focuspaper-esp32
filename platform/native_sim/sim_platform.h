@@ -46,7 +46,11 @@ public:
                           const std::string& tasks_sync_url,
                           const std::vector<std::string>& completed_sync_ids,
                           std::string& out_tasks_json) override;
+    void set_sync_progress_callback(std::function<void(SyncStage)> cb) override {
+        sync_progress_cb_ = std::move(cb);
+    }
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
+    void present_frame(const AppController& app) { render_window(app); }
 
     void fast_forward_seconds(int64_t delta_sec);
     bool save_epaper_bmp(const std::string& path) const;
@@ -80,6 +84,7 @@ private:
 
     SimButtonTracker prg_btn_;
     SimHttpServer http_;
+    std::function<void(SyncStage)> sync_progress_cb_;
 
     // Layout: 250x122 scaled 3x -> 750x366 crisp landscape Heltec Wireless Paper
     static constexpr int WIN_W = 840;

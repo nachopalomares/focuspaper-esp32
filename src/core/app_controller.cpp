@@ -145,6 +145,12 @@ void AppController::activate_menu_item() {
 void AppController::on_button(ButtonEvent ev) {
     if (ev.gesture == ButtonGesture::NONE) return;
 
+    if (sync_stage_ == SyncStage::DONE_OK || sync_stage_ == SyncStage::DONE_ERROR) {
+        sync_stage_ = SyncStage::NONE;
+        sync_result_expires_epoch_ = 0;
+        mark_dirty(true);
+    }
+
     uint64_t now = hal_.get_epoch_seconds();
     state_.last_activity_epoch = now;
     datetime_ = hal_.get_datetime();
@@ -164,7 +170,7 @@ void AppController::on_button(ButtonEvent ev) {
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 start_focus();
             } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now();
+                trigger_sync_now(true);
             }
             // 2x is strictly Back/Exit everywhere; on IDLE you are already at root.
             break;
@@ -200,6 +206,8 @@ void AppController::on_button(ButtonEvent ev) {
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 state_.screen = ScreenMode::IDLE;
                 mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
+                trigger_sync_now(true);
             }
             break;
 
@@ -235,7 +243,7 @@ void AppController::on_button(ButtonEvent ev) {
                 state_.screen = ScreenMode::MENU;
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now();
+                trigger_sync_now(true);
             }
             break;
 
@@ -381,7 +389,7 @@ void AppController::on_button(ButtonEvent ev) {
             if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 start_focus();
             } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now();
+                trigger_sync_now(true);
             } else {
                 state_.screen = ScreenMode::IDLE;
                 state_.last_idle_refresh_epoch = now;
@@ -395,6 +403,8 @@ void AppController::on_button(ButtonEvent ev) {
 }
 
 void AppController::start_focus() {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
@@ -426,6 +436,8 @@ void AppController::start_focus() {
 }
 
 void AppController::start_warmup() {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
@@ -486,6 +498,8 @@ void AppController::continue_from_warmup() {
 }
 
 void AppController::start_flowtime(int initial_minutes) {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
@@ -679,6 +693,8 @@ void AppController::skip_break() {
 }
 
 void AppController::toggle_web_portal() {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
@@ -807,7 +823,7 @@ void AppController::touch_web_activity() {
     state_.last_activity_epoch = now;
 }
 
-bool AppController::trigger_sync_now() {
+bool AppController::trigger_sync_now(bool show_ui) {
     std::string ics_raw;
     std::string tasks_raw;
     std::vector<std::string> completed_sync_ids;
@@ -816,10 +832,25 @@ bool AppController::trigger_sync_now() {
             completed_sync_ids.push_back(t.sync_id);
         }
     }
+
+    if (show_ui) {
+        sync_stage_ = SyncStage::WIFI;
+        sync_result_expires_epoch_ = 0;
+        if (immediate_render_cb_) immediate_render_cb_(false);
+        hal_.set_sync_progress_callback([this](SyncStage st) {
+            if (st != sync_stage_) {
+                sync_stage_ = st;
+                if (immediate_render_cb_) immediate_render_cb_(false);
+            }
+        });
+    }
+
     bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
                                     config_.ical_url, ics_raw,
                                     config_.tasks_sync_url, completed_sync_ids,
                                     tasks_raw);
+    hal_.set_sync_progress_callback(nullptr);
+
     datetime_ = hal_.get_datetime();
     if (ok) {
         state_.last_nightly_sync_day_key = datetime_.day_key();
@@ -927,7 +958,14 @@ bool AppController::trigger_sync_now() {
     }
 
     sensors_ = hal_.read_sensors();
-    mark_dirty(false);
+    if (show_ui) {
+        sync_stage_ = ok ? SyncStage::DONE_OK : SyncStage::DONE_ERROR;
+        sync_result_expires_epoch_ = hal_.get_epoch_seconds() + (ok ? 2ULL : 3ULL);
+        mark_dirty(false);
+        hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+    } else {
+        mark_dirty(false);
+    }
     return ok;
 }
 
@@ -1034,6 +1072,15 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
         if (state_.last_idle_refresh_epoch > now_epoch) state_.last_idle_refresh_epoch = now_epoch;
         if (state_.web_started_epoch > now_epoch) state_.web_started_epoch = now_epoch;
         return;
+    }
+
+    if (sync_stage_ == SyncStage::DONE_OK || sync_stage_ == SyncStage::DONE_ERROR) {
+        if (now_epoch >= sync_result_expires_epoch_ || now_epoch + 10ULL < sync_result_expires_epoch_) {
+            sync_stage_ = SyncStage::NONE;
+            sync_result_expires_epoch_ = 0;
+            mark_dirty(true);
+            hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+        }
     }
 
     uint64_t dt = now_epoch - state_.last_tick_epoch;
@@ -1424,6 +1471,7 @@ const QuoteItem& AppController::active_quote() const {
 }
 
 uint32_t AppController::recommended_sleep_seconds() const {
+    if (sync_stage_ != SyncStage::NONE) return 2U;
     switch (state_.screen) {
         case ScreenMode::POMODORO_FOCUS:
         case ScreenMode::POMODORO_BREAK:
@@ -1475,6 +1523,7 @@ uint32_t AppController::recommended_sleep_seconds() const {
 }
 
 PowerHint AppController::recommended_power_hint() const {
+    if (sync_stage_ != SyncStage::NONE) return PowerHint::LIGHT_SLEEP;
     if (state_.screen == ScreenMode::WEB_CONFIG) return PowerHint::WIFI_PORTAL;
     if (state_.screen == ScreenMode::IDLE || state_.screen == ScreenMode::HIBERNATE) {
         return PowerHint::DEEP_SLEEP;
@@ -1516,6 +1565,8 @@ void AppController::open_bonsai_view(ScreenMode return_to) {
 }
 
 void AppController::enter_hibernate() {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
         hal_.stop_web_portal();
