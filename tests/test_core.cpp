@@ -1,4 +1,5 @@
 #include "core/app_controller.h"
+#include "core/battery_filter.h"
 #include "core/ics_parser.h"
 #include "core/json_tiny.h"
 #include "core/storage.h"
@@ -941,6 +942,45 @@ int main() {
         s_hal.epoch += 3;
         s_app.tick();
         assert(s_app.sync_stage() == SyncStage::NONE);
+    }
+
+    // 29. Monotonic sag-immune BatteryFilter & battery_v in /api/state
+    {
+        BatteryFilter::State bst;
+        int pct = 0;
+        float fv = 0.0f;
+
+        // Initial resting reading at 4.06V -> 90%
+        BatteryFilter::update(bst, 4.06f, pct, fv);
+        assert(pct == 90);
+
+        // Recovery after Wi-Fi sag (+20mV to 4.08V) must NEVER bounce reported_pct upward
+        BatteryFilter::update(bst, 4.08f, pct, fv);
+        assert(pct == 90);
+        BatteryFilter::update(bst, 4.10f, pct, fv);
+        assert(pct == 90);
+
+        // Genuine discharge smoothly lowers percentage monotonically
+        int prev_pct = pct;
+        for (int i = 0; i < 8; ++i) {
+            BatteryFilter::update(bst, 3.85f, pct, fv);
+            assert(pct <= prev_pct);
+            prev_pct = pct;
+        }
+        assert(pct < 90);
+
+        // Plugging in USB-C (>=4.21V or >=+90mV jump) unlocks upward charging updates
+        BatteryFilter::update(bst, 4.22f, pct, fv);
+        assert(pct > prev_pct);
+        for (int i = 0; i < 6; ++i) {
+            BatteryFilter::update(bst, 4.22f, pct, fv);
+        }
+        assert(pct == 100);
+
+        // /api/state exposes battery_v
+        auto st_resp = WebApi::handle_request(app, "GET", "/api/state", "");
+        assert(st_resp.status_code == 200);
+        assert(st_resp.body.find("\"battery_v\":") != std::string::npos);
     }
 
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";

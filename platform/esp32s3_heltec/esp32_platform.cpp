@@ -2,6 +2,7 @@
 
 #include "esp32_platform.h"
 #include "config_pins.h"
+#include "core/battery_filter.h"
 #include "core/ics_parser.h"
 #include "core/json_tiny.h"
 #include "core/task_sync_parser.h"
@@ -54,6 +55,7 @@ constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics pa
 constexpr size_t MAX_TASKS_BYTES = 65536u;   // 64 KB streaming cap for Google Tasks JSON
 constexpr size_t MAX_OTA_BYTES  = 3145728u;  // 3 MB cap for OTA firmware image (fits 3.18 MB partition)
 constexpr uint32_t RTC_FB_MAGIC = 0xF0C5FB01u;
+constexpr uint32_t RTC_BAT_MAGIC = 0xF0C5BA01u;
 
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
 constexpr float LOW_BATTERY_NO_OTA_V  = 3.55f;
@@ -105,6 +107,13 @@ struct RtcFramebuffer {
 };
 
 RTC_DATA_ATTR RtcFramebuffer g_rtc_fb = {0, 0, {}};
+
+struct RtcBattery {
+    uint32_t magic;
+    BatteryFilter::State st;
+};
+
+RTC_DATA_ATTR RtcBattery g_rtc_bat = {0, {}};
 
 bool rtc_fb_valid(const RtcFramebuffer& fb) {
     return fb.magic == RTC_FB_MAGIC &&
@@ -195,36 +204,6 @@ void IRAM_ATTR prg_busy_isr() {
             g_isr_queued_taps = g_isr_queued_taps + 1;
         }
     }
-}
-
-int lipo_voltage_to_pct(float v) {
-    // Piecewise-linear LiPo 1S discharge curve (rest/light load)
-    struct Point { float v; float pct; };
-    static const Point LUT[] = {
-        {4.20f, 100.0f},
-        {4.06f,  90.0f},
-        {3.98f,  80.0f},
-        {3.92f,  70.0f},
-        {3.87f,  60.0f},
-        {3.82f,  50.0f},
-        {3.79f,  40.0f},
-        {3.77f,  30.0f},
-        {3.74f,  20.0f},
-        {3.68f,  10.0f},
-        {3.50f,   5.0f},
-        {3.30f,   0.0f}
-    };
-    constexpr size_t N = sizeof(LUT) / sizeof(LUT[0]);
-    if (v >= LUT[0].v) return 100;
-    if (v <= LUT[N - 1].v) return 0;
-    for (size_t i = 0; i + 1 < N; ++i) {
-        if (v <= LUT[i].v && v >= LUT[i + 1].v) {
-            float t = (v - LUT[i + 1].v) / (LUT[i].v - LUT[i + 1].v);
-            float p = LUT[i + 1].pct + t * (LUT[i].pct - LUT[i + 1].pct);
-            return static_cast<int>(p + 0.5f);
-        }
-    }
-    return 0;
 }
 
 std::string generate_ap_password() {
@@ -634,8 +613,9 @@ void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_re
 }
 
 void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
-    // Never touch ADC2 (GPIO 20) while Wi-Fi is active
-    if (WiFi.getMode() != WIFI_OFF) {
+    // Never touch ADC2 (GPIO 20) while Wi-Fi is active or right after Wi-Fi sag (<5s)
+    if (WiFi.getMode() != WIFI_OFF ||
+        (last_wifi_off_ms_ != 0 && (millis() - last_wifi_off_ms_) < 5000)) {
         pct = cached_bat_pct_;
         volts = cached_bat_v_;
         return;
@@ -650,17 +630,29 @@ void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
     (void)analogReadMilliVolts(Pins::BAT_ADC);
     delay(2);
 
-    constexpr int SAMPLES = 8;
-    uint32_t mv = 0;
+    constexpr int SAMPLES = 16;
+    uint32_t sum = 0;
+    uint32_t min_mv = UINT32_MAX;
+    uint32_t max_mv = 0;
     for (int i = 0; i < SAMPLES; ++i) {
-        mv += analogReadMilliVolts(Pins::BAT_ADC);
+        uint32_t s = analogReadMilliVolts(Pins::BAT_ADC);
+        sum += s;
+        if (s < min_mv) min_mv = s;
+        if (s > max_mv) max_mv = s;
     }
 
     // Cut voltage divider cleanly (keep output HIGH instead of floating)
     digitalWrite(Pins::ADC_CTRL, HIGH);
 
-    volts = (static_cast<float>(mv) / static_cast<float>(SAMPLES)) * Pins::ADC_DIVIDER_RATIO / 1000.0f;
-    pct = lipo_voltage_to_pct(volts);
+    const uint32_t trimmed = sum - min_mv - max_mv;
+    const float raw_v = (static_cast<float>(trimmed) / static_cast<float>(SAMPLES - 2)) *
+                        Pins::ADC_DIVIDER_RATIO / 1000.0f;
+
+    if (g_rtc_bat.magic != RTC_BAT_MAGIC) {
+        g_rtc_bat.magic = RTC_BAT_MAGIC;
+        g_rtc_bat.st = {};
+    }
+    BatteryFilter::update(g_rtc_bat.st, raw_v, pct, volts);
     cached_bat_pct_ = pct;
     cached_bat_v_ = volts;
 }
@@ -692,7 +684,7 @@ uint64_t Esp32HeltecPlatform::get_epoch_seconds() {
 SensorData Esp32HeltecPlatform::read_sensors() {
     SensorData s;
     read_battery_safe(s.battery_pct, s.battery_v);
-    s.usb_powered = (s.battery_v > 4.22f);
+    s.usb_powered = (s.battery_v >= 4.21f);
     s.time_synced = (time(nullptr) > 1700000000);
     return s;
 }
@@ -850,6 +842,7 @@ void Esp32HeltecPlatform::stop_web_portal() {
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(false);
     WiFi.mode(WIFI_OFF);
+    last_wifi_off_ms_ = millis();
     net_info_ = {};
 }
 
@@ -1021,6 +1014,7 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
     if (!was_portal) {
         WiFi.disconnect(false);
         WiFi.mode(WIFI_OFF);
+        last_wifi_off_ms_ = millis();
     }
     return wifi_ok && ntp_ok && ics_ok && tasks_ok;
 }

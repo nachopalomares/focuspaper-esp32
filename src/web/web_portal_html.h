@@ -152,6 +152,7 @@ td.num,th.num{text-align:right}
   <section id="tab-device" class="hidden">
     <div class="card">
       <h2>Energía, Sync nocturna (NTP) y Wi-Fi</h2>
+      <div class="sub" id="batTelemetry" style="margin-bottom:10px"></div>
       <div class="grid">
         <label>Objetivo diario (sesiones)<input type="number" id="dailyGoal" min="1" max="24"></label>
         <label>Rotación de frases en reposo
@@ -315,6 +316,11 @@ function renderAll(){
   const batPct=Number(sens.battery_pct??100);
   const batPill=batPct<100?`<span class="pill">Bat ${batPct}%</span>`:'';
   p.innerHTML=`${datePill}${batPill}<span class="pill">Racha ${stats.current_streak_days??0}d</span><span class="pill">Hoy ${S.today_sessions??0}/${cfg.daily_goal_sessions??6}</span>`;
+  const batTel=document.getElementById('batTelemetry');
+  if(batTel){
+    const bv=(typeof sens.battery_v==='number'&&Number.isFinite(sens.battery_v))?sens.battery_v.toFixed(2)+' V':'-- V';
+    batTel.textContent=`Batería: ${batPct}% (${bv})`;
+  }
   // Profiles
   const pl=document.getElementById('profileList');
   pl.innerHTML=profiles.map((pr,i)=>`

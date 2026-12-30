@@ -55,6 +55,7 @@ private:
     uint32_t next_wakeup_sec_ = 900;
     NetworkInfo net_info_;
     uint32_t last_button_ms_ = 0;
+    uint32_t last_wifi_off_ms_ = 0;
     int cached_bat_pct_ = 85;
     float cached_bat_v_ = 4.0f;
     bool fs_mounted_ = false;
