@@ -102,6 +102,7 @@ private:
     void mark_dirty(bool force_full = false);
     QuoteTone desired_quote_tone() const;
     void pick_quote_for_tone(bool advance_index);
+    uint32_t next_random_u32();
     static int64_t day_key_to_serial(uint32_t day_key);
 
     IPlatformHAL& hal_;
@@ -118,4 +119,5 @@ private:
     SyncStage sync_stage_ = SyncStage::NONE;
     uint64_t sync_result_expires_epoch_ = 0;
     std::function<void(bool)> immediate_render_cb_;
+    uint64_t quote_rng_state_ = 0;
 };

@@ -983,6 +983,56 @@ int main() {
         assert(st_resp.body.find("\"battery_v\":") != std::string::npos);
     }
 
+    // 30. Random non-repeating quote selection strictly honoring tone rules
+    {
+        MockHAL q_hal;
+        q_hal.epoch = 1765735200ULL;
+        q_hal.dt = {2026, 12, 30, 18, 50, 0, 2};
+        AppController q_app(q_hal);
+        q_app.init(false);
+        assert(q_app.today_sessions() == 0);
+        assert(q_app.active_quote().tone == QuoteTone::TOUGH);
+
+        int prev_idx = q_app.state().active_quote_idx;
+        int sequential_hits = 0;
+        const int n_quotes = static_cast<int>(q_app.quotes().size());
+        for (int i = 0; i < 20; ++i) {
+            q_app.next_quote();
+            int cur_idx = q_app.state().active_quote_idx;
+            assert(q_app.active_quote().tone == QuoteTone::TOUGH);
+            assert(cur_idx != prev_idx);
+            if (cur_idx == (prev_idx + 1) % n_quotes) sequential_hits++;
+            prev_idx = cur_idx;
+        }
+        assert(sequential_hits < 15); // Not a strict +1 sequential loop
+
+        // MOTIVATE_ONLY always picks MOTIVATE without back-to-back repeats
+        AppConfig qc = q_app.config();
+        qc.quote_mode = QuoteMode::MOTIVATE_ONLY;
+        q_app.update_config(qc);
+        q_app.next_quote();
+        prev_idx = q_app.state().active_quote_idx;
+        assert(q_app.active_quote().tone == QuoteTone::MOTIVATE);
+        for (int i = 0; i < 12; ++i) {
+            q_app.next_quote();
+            int cur_idx = q_app.state().active_quote_idx;
+            assert(q_app.active_quote().tone == QuoteTone::MOTIVATE);
+            assert(cur_idx != prev_idx);
+            prev_idx = cur_idx;
+        }
+
+        // AUTO after a completed session also picks MOTIVATE only
+        qc.quote_mode = QuoteMode::AUTO;
+        q_app.update_config(qc);
+        q_app.start_flowtime(10);
+        q_app.finish_flowtime();
+        assert(q_app.today_sessions() >= 1);
+        for (int i = 0; i < 8; ++i) {
+            q_app.next_quote();
+            assert(q_app.active_quote().tone == QuoteTone::MOTIVATE);
+        }
+    }
+
     std::cout << "[OK] All FocusPaper tests (Wave 1 + Wave 2: Menu2, Tasks, ZenBreak, BonsaiSeasons, FlashAlert, ICS Filter+RRULE, Storage) passed!\n";
     return 0;
 }

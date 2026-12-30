@@ -4,6 +4,9 @@
 #include "core/storage.h"
 #include "core/task_sync_parser.h"
 #include <algorithm>
+#ifndef PLATFORM_SIMULATOR
+#include <esp_system.h>
+#endif
 
 AppController::AppController(IPlatformHAL& hal) : hal_(hal) {}
 
@@ -650,14 +653,19 @@ void AppController::confirm_abandon() {
     uint64_t now = hal_.get_epoch_seconds();
     state_.last_idle_refresh_epoch = now;
     state_.last_activity_epoch = now;
-    // Force a tough quote right after giving up!
+    // Force a random tough quote right after giving up (avoiding immediate repeat)!
+    std::vector<int> tough_indices;
     int n = static_cast<int>(quotes_.size());
     for (int i = 0; i < n; ++i) {
-        int idx = (state_.active_quote_idx + 1 + i) % n;
-        if (quotes_[idx].tone == QuoteTone::TOUGH) {
-            state_.active_quote_idx = idx;
-            break;
+        if (quotes_[i].tone == QuoteTone::TOUGH) tough_indices.push_back(i);
+    }
+    if (!tough_indices.empty()) {
+        if (tough_indices.size() > 1) {
+            tough_indices.erase(std::remove(tough_indices.begin(), tough_indices.end(),
+                                            state_.active_quote_idx),
+                                tough_indices.end());
         }
+        state_.active_quote_idx = tough_indices[next_random_u32() % tough_indices.size()];
     }
     mark_dirty(true);
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
@@ -724,20 +732,42 @@ QuoteTone AppController::desired_quote_tone() const {
     return (today_sessions() == 0) ? QuoteTone::TOUGH : QuoteTone::MOTIVATE;
 }
 
+uint32_t AppController::next_random_u32() {
+    if (quote_rng_state_ == 0) {
+        uint64_t seed = hal_.get_epoch_seconds() ^
+                        (static_cast<uint64_t>(state_.active_quote_idx) * 0x9E3779B97F4A7C15ULL) ^
+                        0xD1B54A32D192ED03ULL;
+#ifndef PLATFORM_SIMULATOR
+        seed ^= (static_cast<uint64_t>(esp_random()) << 32) ^ static_cast<uint64_t>(esp_random());
+#endif
+        quote_rng_state_ = (seed == 0) ? 0x123456789ABCDEFULL : seed;
+    }
+    uint64_t z = (quote_rng_state_ += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return static_cast<uint32_t>(z ^ (z >> 31));
+}
+
 void AppController::pick_quote_for_tone(bool advance_index) {
     clamp_indices();
     if (quotes_.empty()) return;
     QuoteTone target = desired_quote_tone();
     int n = static_cast<int>(quotes_.size());
-    int start = advance_index ? ((state_.active_quote_idx + 1) % n) : (state_.active_quote_idx % n);
+
+    std::vector<int> candidates;
+    candidates.reserve(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-        int idx = (start + i) % n;
-        if (quotes_[idx].tone == target) {
-            state_.active_quote_idx = idx;
-            return;
-        }
+        if (quotes_[i].tone == target) candidates.push_back(i);
     }
-    state_.active_quote_idx = start;
+    if (candidates.empty()) {
+        for (int i = 0; i < n; ++i) candidates.push_back(i);
+    }
+    if (advance_index && candidates.size() > 1) {
+        candidates.erase(std::remove(candidates.begin(), candidates.end(),
+                                     state_.active_quote_idx),
+                         candidates.end());
+    }
+    state_.active_quote_idx = candidates[next_random_u32() % candidates.size()];
 }
 
 void AppController::next_quote() {
