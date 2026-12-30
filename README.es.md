@@ -70,7 +70,7 @@
 ## Características principales
 
 ### Enfoque y anti-procrastinación
-- **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tu próximo examen/entrega, tu **tarea activa** (con prefijo `[SUBJ]` opcional y progreso `2/4p`) y **frases inteligentes** (frases de *presión* cuando llevas `0` sesiones hoy; frases de *motivación* en cuanto arrancas).
+- **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tu próximo examen/entrega, tu **tarea activa** (con prefijo `[SUBJ]` opcional y progreso `2/4p`) y **frases inteligentes aleatorias** (frases de *presión* cuando llevas `0` sesiones hoy; frases de *motivación* en cuanto arrancas, sin repetir dos veces seguidas).
 - **Menú de 2 niveles:**
   - *Principal:* **Pomodoro**, **Warmup 5m**, **Flowtime**, **Tareas**, **Fin de jornada** y **Más opciones**.
   - *Más opciones:* **Entregas**, **Bonsái**, **Estadísticas**, **Ajustar Pomodoro** y **Portal Web**.
@@ -106,7 +106,7 @@
 | **`1x`** *(un pulso)* | Navegar / cambiar valor · Pausar / Reanudar (*Foco/Flowtime*) · Abrir **Pausa Zen** (*Descanso*) · Alternar **QR Wi-Fi ↔ Portal** (*Portal Web AP*) · Volver seguro (*Anti-abandono*) |
 | **`L`** *(pulso largo · 0.75 s)* | Entrar / confirmar / empezar · **Marcar tarea hecha** (*Tareas*) · Saltar descanso (*Descanso*) · Confirmar abandono (*Anti-abandono*) · Replantar Bonsái con `700 XP` (*Bonsái*) |
 | **`2x`** *(doble clic)* | **Volver / salir** (*Más opciones → Principal → Inicio*) · Anti-abandono (*Foco / Flowtime ≥ 5 m*) · Volver seguro (*Anti-abandono*) |
-| **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`)** desde *Inicio*, *Entregas* o *Fin de jornada* |
+| **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`) y Google Tasks** con animación de progreso desde *Inicio*, *Tareas*, *Entregas* o *Fin de jornada* |
 | **`4x`** *(cuádruple clic)* | Abrir **Portal Web Local (Wi-Fi)** directamente desde *Menú* |
 
 ---
@@ -149,8 +149,8 @@ pio run -e heltec_wp_v12 -t uploadfs
 | Subsistema | Pines | Notas |
 | :--- | :--- | :--- |
 | **e-Paper 2.13" (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (activo en LOW), `gpio_hold` en *deep sleep* |
-| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0`, debounce de 35 ms |
-| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído solo con Wi-Fi apagado (`ARDUINO_USB_CDC_ON_BOOT=0` libera GPIO19/20; logs por UART0 CP2102) |
+| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0`, debounce de 25 ms + buffer ISR |
+| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído con Wi-Fi apagado + filtro monótono en RTC (`ARDUINO_USB_CDC_ON_BOOT=0` libera GPIO19/20; logs por UART0 CP2102) |
 
 ---
 
@@ -166,5 +166,6 @@ pio run -e heltec_wp_v12 -t uploadfs
 │   ├── esp32s3_heltec/  # Driver Heltec Wireless Paper, deep sleep, AP cautivo y TLS verificado
 │   └── native_sim/      # Simulador nativo macOS SDL2 + servidor HTTP local endurecido
 ├── data/            # Configuración por defecto, tareas, entregas y frases (LittleFS)
+├── docs/            # Puente Google Apps Script y capturas de la interfaz e-Paper
 └── tests/           # Suite de tests unitarios (make test / make test-asan)
 ```

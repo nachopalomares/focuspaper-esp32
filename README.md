@@ -70,7 +70,7 @@
 ## Key Features
 
 ### Focus & Anti-Procrastination
-- **Clock-free minimalist Home:** 3 clean zones showing your nearest exam/deadline, active task (with optional `[SUBJ]` prefix and `2/4p` progress), and **adaptive quotes** (*tough reality-check* quotes at `0` sessions today; *motivational* quotes once you start).
+- **Clock-free minimalist Home:** 3 clean zones showing your nearest exam/deadline, active task (with optional `[SUBJ]` prefix and `2/4p` progress), and **adaptive random quotes** (*tough reality-check* quotes at `0` sessions today; *motivational* quotes once you start — never repeating back-to-back).
 - **2-level launcher menu:**
   - *Primary:* **Pomodoro**, **Warmup 5m**, **Flowtime**, **Tasks**, **End of Day**, and **More options**.
   - *More options:* **Deadlines**, **Bonsai**, **Stats**, **Edit Pomodoro**, and **Web Portal**.
@@ -106,7 +106,7 @@
 | **`1x`** *(short press)* | Navigate / scroll / cycle value · Pause / Resume (*Focus/Flowtime*) · Open **Zen Break** (*Break*) · Toggle **Wi-Fi ↔ Portal QR** (*AP Web Portal*) · Safe return (*Confirm Abandon*) |
 | **`L`** *(long press · 0.75 s)* | Enter / confirm / start · **Toggle task done** (*Tasks*) · Skip break (*Break*) · Confirm abandon (*Confirm Abandon*) · Replant Bonsai at `700 XP` (*Bonsai*) |
 | **`2x`** *(double click)* | **Back / exit** (*More → Primary → Home*) · Anti-abandon prompt (*Focus / Flowtime ≥ 5 m*) · Safe return (*Confirm Abandon*) |
-| **`3x`** *(triple click)* | Sync **Apple Calendar (`.ics`)** from *Home*, *Deadlines*, or *End of Day* |
+| **`3x`** *(triple click)* | Sync **Apple Calendar (`.ics`) & Google Tasks** with animated progress from *Home*, *Tasks*, *Deadlines*, or *End of Day* |
 | **`4x`** *(quad click)* | Open **Local Web Portal (Wi-Fi)** directly from *Menu* |
 
 ---
@@ -149,8 +149,8 @@ pio run -e heltec_wp_v12 -t uploadfs
 | Subsystem | Pins | Notes |
 | :--- | :--- | :--- |
 | **2.13" e-Paper (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (active LOW), GPIO hold in deep sleep |
-| **User Button** | `PRG=0` | Active LOW, `EXT0` deep-sleep wakeup, 35 ms debounce |
-| **Battery Sense** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` active LOW; sampled with Wi-Fi OFF (`ARDUINO_USB_CDC_ON_BOOT=0` frees GPIO19/20; serial logs run over UART0 CP2102) |
+| **User Button** | `PRG=0` | Active LOW, `EXT0` deep-sleep wakeup, 25 ms debounce + ISR tap buffer |
+| **Battery Sense** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` active LOW; sampled with Wi-Fi OFF + monotonic RTC filter (`ARDUINO_USB_CDC_ON_BOOT=0` frees GPIO19/20; serial logs run over UART0 CP2102) |
 
 ---
 
@@ -166,5 +166,6 @@ pio run -e heltec_wp_v12 -t uploadfs
 │   ├── esp32s3_heltec/  # Heltec Wireless Paper driver, deep sleep, captive AP & verified TLS
 │   └── native_sim/      # macOS SDL2 simulator + hardened local HTTP server
 ├── data/            # Default LittleFS JSON configs, tasks, deadlines & quotes
+├── docs/            # Google Apps Script bridge & e-Paper UI screenshots
 └── tests/           # Unit test suite (make test / make test-asan)
 ```
