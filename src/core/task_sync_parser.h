@@ -118,7 +118,7 @@ inline bool parse_task_array(TinyJson::Reader& r, std::vector<TaskItem>& out_tas
                 }
                 if (!r.consume(']')) return false;
             } else {
-                r.skip_value();
+                if (!r.skip_value()) return false;
             }
             char next = r.peek();
             if (next == ',') r.consume(',');
@@ -175,11 +175,13 @@ inline bool parse(const std::string& json, std::vector<TaskItem>& out_tasks) {
         std::string k;
         if (!r.read_string(k)) return false;
         if (!r.consume(':')) return false;
-        if (k == "results") {
+        if (k == "error") {
+            return false;
+        } else if (k == "results") {
             if (!parse_task_array(r, out_tasks)) return false;
             saw_results = true;
         } else {
-            r.skip_value();
+            if (!r.skip_value()) return false;
         }
         char next = r.peek();
         if (next == ',') r.consume(',');

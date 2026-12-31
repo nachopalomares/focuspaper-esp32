@@ -2,6 +2,7 @@
 
 #include "config_pins.h"
 #include "core/app_controller.h"
+#include "core/button_fsm.h"
 #include "hal/platform_hal.h"
 #include "sim_http_server.h"
 #include <SDL.h>
@@ -9,14 +10,8 @@
 #include <string>
 
 struct SimButtonTracker {
-    bool is_down = false;
     bool raw_down = false;
     bool mouse_pressed_prg = false;
-    uint32_t raw_change_ms = 0;
-    uint32_t down_ms = 0;
-    bool long_fired = false;
-    int pending_clicks = 0;
-    uint32_t last_release_ms = 0;
 };
 
 class SimPlatform : public IPlatformHAL {
@@ -49,6 +44,7 @@ public:
     void set_sync_progress_callback(std::function<void(SyncStage)> cb) override {
         sync_progress_cb_ = std::move(cb);
     }
+    void set_button_multi_click_enabled(bool enabled) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
     void present_frame(const AppController& app) { render_window(app); }
 
@@ -83,6 +79,7 @@ private:
     uint32_t last_event_ms_ = 0;
 
     SimButtonTracker prg_btn_;
+    fp::ButtonFsm btn_fsm_;
     SimHttpServer http_;
     std::function<void(SyncStage)> sync_progress_cb_;
 

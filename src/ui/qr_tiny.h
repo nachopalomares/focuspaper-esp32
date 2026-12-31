@@ -6,9 +6,11 @@
 #include <cstring>
 #include <string>
 
-// Ultra-lightweight, zero-dependency QR Code encoder (Version 2: 25x25, EC Level L, up to 32 bytes;
-// auto-upgrades to Version 3: 29x29, EC Level L, up to 53 bytes) for local Wi-Fi URLs on 1-bit e-Paper.
-// Fits cleanly at 2x scale (50x50 or 58x58 px) inside our 250x122 landscape display.
+// Ultra-lightweight, zero-dependency QR Code encoder for 1-bit e-Paper:
+// - Version 2 (25x25): EC Level M for <= 26 bytes (all local URLs), EC Level L for 27..32 bytes.
+// - Version 3 (29x29): EC Level M for 33..42 bytes (Wi-Fi WPA QR), EC Level L for 43..53 bytes.
+// Evaluates ISO/IEC 18004 penalty scores across Masks 0, 2, 4, 6 and selects the cleanest mask
+// for fast smartphone camera lock on matte e-Paper.
 namespace TinyQR {
 
 struct Matrix {
@@ -34,7 +36,7 @@ inline uint8_t gf_mul(uint8_t x, uint8_t y) {
 }
 
 inline void rs_compute_ecc(const uint8_t* data, int data_len, uint8_t* ecc, int ecc_len) {
-    uint8_t gen[20] = {};
+    uint8_t gen[32] = {};
     gen[ecc_len - 1] = 1;
     uint8_t root = 1;
     for (int i = 0; i < ecc_len; ++i) {
@@ -79,9 +81,9 @@ inline void draw_alignment(Matrix& m, int cx, int cy) {
     }
 }
 
-inline void draw_format_bits(Matrix& m, int mask_id) {
-    // EC Level L = 01 (bits 4..3), mask_id = 0..7 (bits 2..0)
-    int data = (1 << 3) | (mask_id & 7);
+inline void draw_format_bits(Matrix& m, int ec_bits, int mask_id) {
+    // ISO/IEC 18004 EC indicator: M = 00 (0), L = 01 (1); mask_id = 0..7
+    int data = ((ec_bits & 3) << 3) | (mask_id & 7);
     int rem = data;
     for (int i = 0; i < 10; ++i) rem = (rem << 1) ^ ((rem >> 9) * 0x537);
     int bits = ((data << 10) | rem) ^ 0x5412;
@@ -97,19 +99,118 @@ inline void draw_format_bits(Matrix& m, int mask_id) {
     set_func(m, 8, m.size - 8, true); // Dark module
 }
 
+inline bool mask_predicate(int mask_id, int x, int y) {
+    switch (mask_id) {
+        case 0: return ((x + y) & 1) == 0;
+        case 2: return (x % 3) == 0;
+        case 4: return (((y / 2) + (x / 3)) & 1) == 0;
+        case 6: return ((((x * y) & 1) + ((x * y) % 3)) & 1) == 0;
+        default: return ((x + y) & 1) == 0;
+    }
+}
+
+inline int compute_penalty(const Matrix& m) {
+    const int n = m.size;
+    int score = 0;
+
+    // Rule 1: Runs of >= 5 same-color modules in rows and columns
+    for (int y = 0; y < n; ++y) {
+        int run_len = 1;
+        uint8_t prev = m.modules[y][0];
+        for (int x = 1; x < n; ++x) {
+            if (m.modules[y][x] == prev) {
+                run_len++;
+            } else {
+                if (run_len >= 5) score += 3 + (run_len - 5);
+                prev = m.modules[y][x];
+                run_len = 1;
+            }
+        }
+        if (run_len >= 5) score += 3 + (run_len - 5);
+    }
+    for (int x = 0; x < n; ++x) {
+        int run_len = 1;
+        uint8_t prev = m.modules[0][x];
+        for (int y = 1; y < n; ++y) {
+            if (m.modules[y][x] == prev) {
+                run_len++;
+            } else {
+                if (run_len >= 5) score += 3 + (run_len - 5);
+                prev = m.modules[y][x];
+                run_len = 1;
+            }
+        }
+        if (run_len >= 5) score += 3 + (run_len - 5);
+    }
+
+    // Rule 2: 2x2 blocks of identical color
+    for (int y = 0; y < n - 1; ++y) {
+        for (int x = 0; x < n - 1; ++x) {
+            uint8_t v = m.modules[y][x];
+            if (m.modules[y][x + 1] == v && m.modules[y + 1][x] == v && m.modules[y + 1][x + 1] == v) {
+                score += 3;
+            }
+        }
+    }
+
+    // Rule 3: Finder-like 1:1:3:1:1 ratio with 4-module white margin (10111010000 or 00001011101)
+    auto matches_finder_like = [](uint32_t w) -> bool {
+        return (w == 0x5D0U) || (w == 0x05DU);
+    };
+    for (int y = 0; y < n; ++y) {
+        uint32_t win = 0;
+        for (int x = 0; x < n; ++x) {
+            win = ((win << 1) | (m.modules[y][x] & 1U)) & 0x7FFU;
+            if (x >= 10 && matches_finder_like(win)) score += 40;
+        }
+    }
+    for (int x = 0; x < n; ++x) {
+        uint32_t win = 0;
+        for (int y = 0; y < n; ++y) {
+            win = ((win << 1) | (m.modules[y][x] & 1U)) & 0x7FFU;
+            if (y >= 10 && matches_finder_like(win)) score += 40;
+        }
+    }
+
+    // Rule 4: Dark/light module ratio balance
+    int dark = 0;
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            if (m.modules[y][x]) dark++;
+        }
+    }
+    int total = n * n;
+    int k = std::abs(dark * 20 - total * 10) / total;
+    score += k * 10;
+    return score;
+}
+
 } // namespace detail
 
 inline bool encode(const std::string& text, Matrix& out) {
     int len = static_cast<int>(text.size());
     if (len <= 0 || len > 53) return false;
 
-    // Version 2-L: 25x25, 34 data codewords, 10 EC codewords (max 32 bytes payload)
-    // Version 3-L: 29x29, 55 data codewords, 15 EC codewords (max 53 bytes payload)
-    const bool v3 = (len > 32);
-    const int size = v3 ? 29 : 25;
-    const int data_cw = v3 ? 55 : 34;
-    const int ecc_cw  = v3 ? 15 : 10;
-    const int align_pos = v3 ? 22 : 18;
+    // Single-RS-block ISO/IEC 18004 configurations:
+    // - len <= 26: V2-M (25x25, 28 data + 16 ECC, ec_bits=0)
+    // - len <= 32: V2-L (25x25, 34 data + 10 ECC, ec_bits=1)
+    // - len <= 42: V3-M (29x29, 44 data + 26 ECC, ec_bits=0)
+    // - len <= 53: V3-L (29x29, 55 data + 15 ECC, ec_bits=1)
+    int size = 25;
+    int data_cw = 28;
+    int ecc_cw = 16;
+    int ec_bits = 0; // EC Level M
+    int align_pos = 18;
+
+    if (len <= 26) {
+        size = 25; data_cw = 28; ecc_cw = 16; ec_bits = 0; align_pos = 18;
+    } else if (len <= 32) {
+        size = 25; data_cw = 34; ecc_cw = 10; ec_bits = 1; align_pos = 18;
+    } else if (len <= 42) {
+        size = 29; data_cw = 44; ecc_cw = 26; ec_bits = 0; align_pos = 22;
+    } else {
+        size = 29; data_cw = 55; ecc_cw = 15; ec_bits = 1; align_pos = 22;
+    }
 
     uint8_t cw[72] = {};
     int bit_pos = 0;
@@ -142,26 +243,26 @@ inline bool encode(const std::string& text, Matrix& out) {
     // Compute Reed-Solomon ECC
     detail::rs_compute_ecc(cw, data_cw, cw + data_cw, ecc_cw);
 
-    // Build QR matrix
-    std::memset(&out, 0, sizeof(out));
-    out.size = size;
+    // Build unmasked base matrix
+    Matrix base;
+    std::memset(&base, 0, sizeof(base));
+    base.size = size;
 
     // Timing patterns
     for (int i = 0; i < size; ++i) {
-        detail::set_func(out, 6, i, (i & 1) == 0);
-        detail::set_func(out, i, 6, (i & 1) == 0);
+        detail::set_func(base, 6, i, (i & 1) == 0);
+        detail::set_func(base, i, 6, (i & 1) == 0);
     }
     // Finder patterns + alignment pattern
-    detail::draw_finder(out, 3, 3);
-    detail::draw_finder(out, size - 4, 3);
-    detail::draw_finder(out, 3, size - 4);
-    detail::draw_alignment(out, align_pos, align_pos);
+    detail::draw_finder(base, 3, 3);
+    detail::draw_finder(base, size - 4, 3);
+    detail::draw_finder(base, 3, size - 4);
+    detail::draw_alignment(base, align_pos, align_pos);
 
-    // Reserve format areas with Mask 0 ((x + y) % 2 == 0)
-    constexpr int MASK_ID = 0;
-    detail::draw_format_bits(out, MASK_ID);
+    // Reserve format areas before zig-zag placement
+    detail::draw_format_bits(base, ec_bits, 0);
 
-    // Zig-zag upward/downward data bit placement with Mask 0
+    // Place unmasked data + ECC bits in zig-zag order
     int total_bits = (data_cw + ecc_cw) * 8;
     int bi = 0;
     for (int right = size - 1; right >= 1; right -= 2) {
@@ -171,16 +272,35 @@ inline bool encode(const std::string& text, Matrix& out) {
                 int x = right - j;
                 bool upward = (((right + 1) & 2) == 0);
                 int y = upward ? (size - 1 - vert) : vert;
-                if (!out.is_func[y][x]) {
+                if (!base.is_func[y][x]) {
                     bool dark = false;
                     if (bi < total_bits) {
                         dark = ((cw[bi >> 3] >> (7 - (bi & 7))) & 1) != 0;
                         bi++;
                     }
-                    if (((x + y) & 1) == 0) dark = !dark; // Mask 0
-                    out.modules[y][x] = dark ? 1 : 0;
+                    base.modules[y][x] = dark ? 1 : 0;
                 }
             }
+        }
+    }
+
+    // Score Masks 0, 2, 4, 6 and select lowest-penalty mask
+    static constexpr int CANDIDATE_MASKS[4] = {0, 2, 4, 6};
+    int best_penalty = 0x7FFFFFFF;
+    for (int mask_id : CANDIDATE_MASKS) {
+        Matrix cand = base;
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                if (!cand.is_func[y][x] && detail::mask_predicate(mask_id, x, y)) {
+                    cand.modules[y][x] ^= 1U;
+                }
+            }
+        }
+        detail::draw_format_bits(cand, ec_bits, mask_id);
+        int pen = detail::compute_penalty(cand);
+        if (pen < best_penalty) {
+            best_penalty = pen;
+            out = cand;
         }
     }
     return true;

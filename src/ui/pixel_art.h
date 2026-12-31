@@ -21,25 +21,29 @@ inline void draw_sprite(Canvas1Bit& c, int x, int y, const char* const* rows, in
     }
 }
 
-// 7x6 vitality heart
+// 9x8 vitality heart (filled solid vs bold 2px-wall outline when empty)
 inline void draw_heart(Canvas1Bit& c, int x, int y, bool filled, bool fg = Canvas1Bit::BLACK) {
-    static const char* const FULL[6] = {
-        ".##.##.",
-        "#######",
-        "#######",
-        ".#####.",
-        "..###..",
-        "...#..."
+    static const char* const FULL[8] = {
+        ".##...##.",
+        "####.####",
+        "#########",
+        "#########",
+        ".#######.",
+        "..#####..",
+        "...###...",
+        "....#...."
     };
-    static const char* const EMPTY[6] = {
-        ".##.##.",
-        "#..#..#",
-        "#.....#",
-        ".#...#.",
-        "..#.#..",
-        "...#..."
+    static const char* const EMPTY[8] = {
+        ".##...##.",
+        "##.#.#.##",
+        "##.....##",
+        "##.....##",
+        ".##...##.",
+        "..##.##..",
+        "...###...",
+        "....#...."
     };
-    draw_sprite(c, x, y, filled ? FULL : EMPTY, 6, 1, fg);
+    draw_sprite(c, x, y, filled ? FULL : EMPTY, 8, 1, fg);
 }
 
 // 5 Bonsai Evolution Stages (24x24 -> draw at scale=2 for 48x48 crisp pixel art)

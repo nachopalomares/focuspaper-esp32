@@ -491,7 +491,7 @@ inline std::vector<DeadlineItem> parse_upcoming(const std::string& ics_raw,
 
         if (equals_ci(prop, "SUMMARY")) {
             summary = unescape_ics_text(val);
-            utf8_safe_cap(summary, 160);
+            utf8_safe_cap(summary, 120);
         } else if (equals_ci(prop, "DTSTART")) {
             dt_key = parse_dtstart_day_key(trim_ws(val));
         } else if (equals_ci(prop, "RRULE")) {

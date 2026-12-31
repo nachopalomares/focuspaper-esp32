@@ -96,9 +96,16 @@ bool is_valid_day_key(uint32_t k) {
     uint32_t year = k / 10000U;
     uint32_t month = (k / 100U) % 100U;
     uint32_t day = k % 100U;
-    return year >= 2020U && year <= 2100U &&
-           month >= 1U && month <= 12U &&
-           day >= 1U && day <= 31U;
+    if (year < 2020U || year > 2100U || month < 1U || month > 12U || day < 1U) {
+        return false;
+    }
+    static const uint8_t DAYS_IN_MONTH[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    uint32_t max_day = DAYS_IN_MONTH[month - 1U];
+    if (month == 2U) {
+        const bool leap = ((year % 4U == 0U) && (year % 100U != 0U)) || (year % 400U == 0U);
+        if (leap) max_day = 29U;
+    }
+    return day <= max_day;
 }
 
 bool consume_next_or_end(TinyJson::Reader& r, char close_char) {
@@ -111,9 +118,15 @@ bool consume_next_or_end(TinyJson::Reader& r, char close_char) {
     return false;
 }
 
-bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool preserve_secrets) {
+bool fail_err(std::string* err_out, const char* msg) {
+    if (err_out) *err_out = msg;
+    return false;
+}
+
+bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool preserve_secrets, std::string* err_out) {
+    if (err_out) err_out->clear();
     TinyJson::Reader r(json);
-    if (!r.consume('{')) return false;
+    if (!r.consume('{')) return fail_err(err_out, "JSON de configuración inválido");
 
     const AppConfig prev = cfg;
     AppConfig parsed = cfg;
@@ -128,80 +141,84 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
 
     while (!r.eof() && r.peek() != '}') {
         std::string key;
-        if (!r.read_string(key)) return false;
-        if (!r.consume(':')) return false;
+        if (!r.read_string(key)) return fail_err(err_out, "Clave inválida en configuración");
+        if (!r.consume(':')) return fail_err(err_out, "JSON de configuración inválido");
 
         if (key == "active_profile_idx") {
-            if (!r.read_int(parsed.active_profile_idx)) return false;
+            if (!r.read_int(parsed.active_profile_idx)) return fail_err(err_out, "active_profile_idx inválido");
         } else if (key == "daily_goal_sessions") {
-            if (!r.read_int(parsed.daily_goal_sessions)) return false;
+            if (!r.read_int(parsed.daily_goal_sessions)) return fail_err(err_out, "daily_goal_sessions inválido");
         } else if (key == "idle_refresh_min") {
-            if (!r.read_int(parsed.idle_refresh_min)) return false;
+            if (!r.read_int(parsed.idle_refresh_min)) return fail_err(err_out, "idle_refresh_min inválido");
         } else if (key == "web_timeout_min") {
-            if (!r.read_int(parsed.web_timeout_min)) return false;
+            if (!r.read_int(parsed.web_timeout_min)) return fail_err(err_out, "web_timeout_min inválido");
         } else if (key == "posture_reminder_min") {
-            if (!r.read_int(parsed.posture_reminder_min)) return false;
+            if (!r.read_int(parsed.posture_reminder_min)) return fail_err(err_out, "posture_reminder_min inválido");
         } else if (key == "streak_grace_days") {
-            if (!r.read_int(parsed.streak_grace_days)) return false;
+            if (!r.read_int(parsed.streak_grace_days)) return fail_err(err_out, "streak_grace_days inválido");
         } else if (key == "auto_hibernate_min") {
-            if (!r.read_int(parsed.auto_hibernate_min)) return false;
+            if (!r.read_int(parsed.auto_hibernate_min)) return fail_err(err_out, "auto_hibernate_min inválido");
         } else if (key == "quote_mode") {
             int qm = 0;
-            if (!r.read_int(qm)) return false;
+            if (!r.read_int(qm)) return fail_err(err_out, "quote_mode inválido");
             if (qm >= 0 && qm <= 2) parsed.quote_mode = static_cast<QuoteMode>(qm);
         } else if (key == "nightly_sync_enabled") {
-            if (!r.read_bool(parsed.nightly_sync_enabled)) return false;
+            if (!r.read_bool(parsed.nightly_sync_enabled)) return fail_err(err_out, "nightly_sync_enabled inválido");
         } else if (key == "nightly_sync_hour") {
-            if (!r.read_int(parsed.nightly_sync_hour)) return false;
+            if (!r.read_int(parsed.nightly_sync_hour)) return fail_err(err_out, "nightly_sync_hour inválido");
         } else if (key == "auto_sync_interval_hours") {
-            if (!r.read_int(parsed.auto_sync_interval_hours)) return false;
+            if (!r.read_int(parsed.auto_sync_interval_hours)) return fail_err(err_out, "auto_sync_interval_hours inválido");
         } else if (key == "ical_url") {
-            if (!r.read_string(parsed.ical_url)) return false;
+            if (!r.read_string(parsed.ical_url)) return fail_err(err_out, "ical_url inválido");
             has_ical_url = true;
         } else if (key == "ical_filter_keywords") {
-            if (!r.read_string(parsed.ical_filter_keywords)) return false;
+            if (!r.read_string(parsed.ical_filter_keywords)) return fail_err(err_out, "ical_filter_keywords inválido");
         } else if (key == "tasks_sync_url") {
-            if (!r.read_string(parsed.tasks_sync_url)) return false;
+            if (!r.read_string(parsed.tasks_sync_url)) return fail_err(err_out, "tasks_sync_url inválido");
             has_tasks_sync_url = true;
         } else if (key == "clear_tasks_sync_url") {
-            if (!r.read_bool(clear_tasks_sync_url)) return false;
+            if (!r.read_bool(clear_tasks_sync_url)) return fail_err(err_out, "clear_tasks_sync_url inválido");
         } else if (key == "wifi_ssid") {
-            if (!r.read_string(parsed.wifi_ssid)) return false;
+            if (!r.read_string(parsed.wifi_ssid)) return fail_err(err_out, "wifi_ssid inválido");
         } else if (key == "wifi_password") {
-            if (!r.read_string(parsed.wifi_password)) return false;
+            if (!r.read_string(parsed.wifi_password)) return fail_err(err_out, "wifi_password inválido");
             has_wifi_password = true;
         } else if (key == "clear_wifi_password") {
-            if (!r.read_bool(clear_wifi_password)) return false;
+            if (!r.read_bool(clear_wifi_password)) return fail_err(err_out, "clear_wifi_password inválido");
         } else if (key == "clear_ical_url") {
-            if (!r.read_bool(clear_ical_url)) return false;
+            if (!r.read_bool(clear_ical_url)) return fail_err(err_out, "clear_ical_url inválido");
         } else if (key == "profiles") {
-            if (!r.consume('[')) return false;
+            if (!r.consume('[')) return fail_err(err_out, "La lista de perfiles debe ser un array");
             has_profiles = true;
             while (!r.eof() && r.peek() != ']') {
-                if (parsed_profiles.size() >= MAX_PROFILES) return false;
-                if (!r.consume('{')) return false;
+                if (parsed_profiles.size() >= MAX_PROFILES) {
+                    return fail_err(err_out, "Número de perfiles inválido (máx. 8)");
+                }
+                if (!r.consume('{')) return fail_err(err_out, "Perfil inválido");
                 PomodoroProfile p;
                 while (!r.eof() && r.peek() != '}') {
                     std::string pk;
-                    if (!r.read_string(pk)) return false;
-                    if (!r.consume(':')) return false;
+                    if (!r.read_string(pk)) return fail_err(err_out, "Campo inválido en un perfil");
+                    if (!r.consume(':')) return fail_err(err_out, "JSON inválido en un perfil");
                     if (pk == "name") {
-                        if (!r.read_string(p.name)) return false;
+                        if (!r.read_string(p.name)) return fail_err(err_out, "Nombre de perfil inválido");
                     } else if (pk == "focus_min") {
-                        if (!r.read_int(p.focus_min)) return false;
+                        if (!r.read_int(p.focus_min)) return fail_err(err_out, "focus_min inválido en perfil");
                     } else if (pk == "short_break_min") {
-                        if (!r.read_int(p.short_break_min)) return false;
+                        if (!r.read_int(p.short_break_min)) return fail_err(err_out, "short_break_min inválido en perfil");
                     } else if (pk == "long_break_min") {
-                        if (!r.read_int(p.long_break_min)) return false;
+                        if (!r.read_int(p.long_break_min)) return fail_err(err_out, "long_break_min inválido en perfil");
                     } else if (pk == "cycles_before_long") {
-                        if (!r.read_int(p.cycles_before_long)) return false;
+                        if (!r.read_int(p.cycles_before_long)) return fail_err(err_out, "cycles_before_long inválido en perfil");
                     } else {
-                        r.skip_value();
+                        if (!r.skip_value()) return fail_err(err_out, "Valor inválido en un perfil");
                     }
-                    if (!consume_next_or_end(r, '}')) return false;
+                    if (!consume_next_or_end(r, '}')) return fail_err(err_out, "JSON inválido en un perfil");
                 }
-                if (!r.consume('}')) return false;
-                if (p.name.size() > MAX_NAME_LEN) return false;
+                if (!r.consume('}')) return fail_err(err_out, "JSON inválido en un perfil");
+                if (p.name.size() > MAX_NAME_LEN) {
+                    return fail_err(err_out, "Nombre de perfil demasiado largo (máx. 64 bytes)");
+                }
                 if (p.focus_min < 1) p.focus_min = 1;
                 if (p.focus_min > 180) p.focus_min = 180;
                 if (p.short_break_min < 1) p.short_break_min = 1;
@@ -212,17 +229,17 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
                 if (p.cycles_before_long > 12) p.cycles_before_long = 12;
                 if (p.name.empty()) p.name = "Perfil";
                 parsed_profiles.push_back(p);
-                if (!consume_next_or_end(r, ']')) return false;
+                if (!consume_next_or_end(r, ']')) return fail_err(err_out, "JSON inválido en lista de perfiles");
             }
-            if (!r.consume(']')) return false;
+            if (!r.consume(']')) return fail_err(err_out, "JSON inválido en lista de perfiles");
         } else {
-            r.skip_value();
+            if (!r.skip_value()) return fail_err(err_out, "JSON de configuración inválido");
         }
-        if (!consume_next_or_end(r, '}')) return false;
+        if (!consume_next_or_end(r, '}')) return fail_err(err_out, "JSON de configuración inválido");
     }
-    if (!r.consume('}')) return false;
+    if (!r.consume('}')) return fail_err(err_out, "JSON de configuración inválido");
     r.skip_ws();
-    if (!r.eof()) return false;
+    if (!r.eof()) return fail_err(err_out, "JSON de configuración inválido");
 
     if (preserve_secrets) {
         if (clear_wifi_password) {
@@ -244,15 +261,39 @@ bool deserialize_config_impl(const std::string& json, AppConfig& cfg, bool prese
         }
     }
 
-    if (parsed.wifi_ssid.size() > MAX_WIFI_SSID_LEN) return false;
-    if (parsed.wifi_password.size() > MAX_WIFI_PASS_LEN) return false;
-    if (!is_valid_ical_url(parsed.ical_url)) return false;
-    if (parsed.ical_filter_keywords.size() > MAX_ICAL_FILTER_LEN ||
-        has_ctrl_chars(parsed.ical_filter_keywords)) {
-        return false;
+    if (parsed.wifi_ssid.size() > MAX_WIFI_SSID_LEN) {
+        return fail_err(err_out, "wifi_ssid demasiado largo (máx. 32 bytes)");
+    }
+    if (parsed.wifi_password.size() > MAX_WIFI_PASS_LEN) {
+        return fail_err(err_out, "wifi_password demasiado larga (máx. 64 bytes)");
+    }
+    if (!is_valid_ical_url(parsed.ical_url)) {
+        if (parsed.ical_url.size() > MAX_ICAL_URL_LEN) {
+            return fail_err(err_out, "ical_url demasiado larga (máx. 512 bytes)");
+        }
+        for (unsigned char c : parsed.ical_url) {
+            if (c < 0x21 || c == 0x7F) {
+                return fail_err(err_out, "ical_url contiene espacios o caracteres inválidos");
+            }
+        }
+        return fail_err(err_out, "ical_url debe empezar por https:// o webcal://");
+    }
+    if (parsed.ical_filter_keywords.size() > MAX_ICAL_FILTER_LEN) {
+        return fail_err(err_out, "ical_filter_keywords demasiado largo (máx. 200 bytes)");
+    }
+    if (has_ctrl_chars(parsed.ical_filter_keywords)) {
+        return fail_err(err_out, "ical_filter_keywords contiene caracteres de control inválidos");
     }
     if (!is_valid_https_url(parsed.tasks_sync_url, MAX_TASKS_SYNC_URL_LEN)) {
-        return false;
+        if (parsed.tasks_sync_url.size() > MAX_TASKS_SYNC_URL_LEN) {
+            return fail_err(err_out, "tasks_sync_url demasiado larga (máx. 512 bytes)");
+        }
+        for (unsigned char c : parsed.tasks_sync_url) {
+            if (c < 0x21 || c == 0x7F) {
+                return fail_err(err_out, "tasks_sync_url contiene espacios o caracteres inválidos");
+            }
+        }
+        return fail_err(err_out, "tasks_sync_url debe empezar por https://");
     }
 
     if (has_profiles && !parsed_profiles.empty()) parsed.profiles = parsed_profiles;
@@ -417,12 +458,12 @@ std::string serialize_config_redacted(const AppConfig& cfg) {
     return serialize_config_common(cfg, true);
 }
 
-bool deserialize_config(const std::string& json, AppConfig& cfg) {
-    return deserialize_config_impl(json, cfg, false);
+bool deserialize_config(const std::string& json, AppConfig& cfg, std::string* err_out) {
+    return deserialize_config_impl(json, cfg, false, err_out);
 }
 
-bool deserialize_config_preserve_secrets(const std::string& json, AppConfig& cfg) {
-    return deserialize_config_impl(json, cfg, true);
+bool deserialize_config_preserve_secrets(const std::string& json, AppConfig& cfg, std::string* err_out) {
+    return deserialize_config_impl(json, cfg, true, err_out);
 }
 
 std::string serialize_tasks(const std::vector<TaskItem>& tasks) {
@@ -447,46 +488,49 @@ std::string serialize_tasks(const std::vector<TaskItem>& tasks) {
     return os.str();
 }
 
-bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
+bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks, std::string* err_out) {
+    if (err_out) err_out->clear();
     TinyJson::Reader r(json);
-    if (!r.consume('[')) return false;
+    if (!r.consume('[')) return fail_err(err_out, "JSON de tareas inválido");
     std::vector<TaskItem> out;
     uint32_t next_id = 1;
     while (!r.eof() && r.peek() != ']') {
-        if (out.size() >= MAX_TASKS) return false;
-        if (!r.consume('{')) return false;
+        if (out.size() >= MAX_TASKS) return fail_err(err_out, "Demasiadas tareas (máx. 40)");
+        if (!r.consume('{')) return fail_err(err_out, "JSON de tareas inválido");
         TaskItem t;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) return false;
-            if (!r.consume(':')) return false;
+            if (!r.read_string(k)) return fail_err(err_out, "Campo inválido en una tarea");
+            if (!r.consume(':')) return fail_err(err_out, "JSON de tareas inválido");
             if (k == "id") {
-                if (!r.read_uint32(t.id)) return false;
+                if (!r.read_uint32(t.id)) return fail_err(err_out, "id de tarea inválido");
             } else if (k == "title") {
-                if (!r.read_string(t.title)) return false;
+                if (!r.read_string(t.title)) return fail_err(err_out, "Título de tarea inválido");
             } else if (k == "subject") {
-                if (!r.read_string(t.subject)) return false;
+                if (!r.read_string(t.subject)) return fail_err(err_out, "Asignatura de tarea inválida");
             } else if (k == "done") {
-                if (!r.read_bool(t.done)) return false;
+                if (!r.read_bool(t.done)) return fail_err(err_out, "Campo done de tarea inválido");
             } else if (k == "completed_pomodoros") {
-                if (!r.read_int(t.completed_pomodoros)) return false;
+                if (!r.read_int(t.completed_pomodoros)) return fail_err(err_out, "completed_pomodoros inválido");
             } else if (k == "target_pomodoros") {
-                if (!r.read_int(t.target_pomodoros)) return false;
+                if (!r.read_int(t.target_pomodoros)) return fail_err(err_out, "target_pomodoros inválido");
             } else if (k == "sync_id") {
-                if (!r.read_string(t.sync_id)) return false;
+                if (!r.read_string(t.sync_id)) return fail_err(err_out, "sync_id de tarea inválido");
             } else {
-                r.skip_value();
+                if (!r.skip_value()) return fail_err(err_out, "JSON de tareas inválido");
             }
-            if (!consume_next_or_end(r, '}')) return false;
+            if (!consume_next_or_end(r, '}')) return fail_err(err_out, "JSON de tareas inválido");
         }
-        if (!r.consume('}')) return false;
-        if (t.title.size() > MAX_TITLE_LEN) return false;
+        if (!r.consume('}')) return fail_err(err_out, "JSON de tareas inválido");
+        if (t.title.size() > MAX_TITLE_LEN) {
+            return fail_err(err_out, "Título de tarea demasiado largo (máx. 120 bytes)");
+        }
         if (t.subject.size() > MAX_SUBJECT_BYTES || utf8_char_count(t.subject) > MAX_SUBJECT_CHARS ||
             has_ctrl_chars(t.subject)) {
-            return false;
+            return fail_err(err_out, "Asignatura inválida (máx. 8 caracteres / 32 bytes)");
         }
         if (t.sync_id.size() > MAX_SYNC_ID_LEN || has_ctrl_chars(t.sync_id)) {
-            return false;
+            return fail_err(err_out, "sync_id de tarea inválido (máx. 128 bytes)");
         }
         if (t.completed_pomodoros < 0) t.completed_pomodoros = 0;
         if (t.target_pomodoros < 0) t.target_pomodoros = 0;
@@ -494,11 +538,11 @@ bool deserialize_tasks(const std::string& json, std::vector<TaskItem>& tasks) {
         if (t.id == 0) t.id = next_id;
         if (t.id >= next_id) next_id = t.id + 1;
         if (!t.title.empty()) out.push_back(t);
-        if (!consume_next_or_end(r, ']')) return false;
+        if (!consume_next_or_end(r, ']')) return fail_err(err_out, "JSON de tareas inválido");
     }
-    if (!r.consume(']')) return false;
+    if (!r.consume(']')) return fail_err(err_out, "JSON de tareas inválido");
     r.skip_ws();
-    if (!r.eof()) return false;
+    if (!r.eof()) return fail_err(err_out, "JSON de tareas inválido");
     tasks = std::move(out);
     return true;
 }
@@ -520,46 +564,49 @@ std::string serialize_deadlines(const std::vector<DeadlineItem>& deadlines) {
     return os.str();
 }
 
-bool deserialize_deadlines(const std::string& json, std::vector<DeadlineItem>& deadlines) {
+bool deserialize_deadlines(const std::string& json, std::vector<DeadlineItem>& deadlines, std::string* err_out) {
+    if (err_out) err_out->clear();
     TinyJson::Reader r(json);
-    if (!r.consume('[')) return false;
+    if (!r.consume('[')) return fail_err(err_out, "JSON de entregas inválido");
     std::vector<DeadlineItem> out;
     uint32_t next_id = 1;
     while (!r.eof() && r.peek() != ']') {
-        if (out.size() >= MAX_DEADLINES) return false;
-        if (!r.consume('{')) return false;
+        if (out.size() >= MAX_DEADLINES) return fail_err(err_out, "Demasiadas entregas (máx. 40)");
+        if (!r.consume('{')) return fail_err(err_out, "JSON de entregas inválido");
         DeadlineItem d;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) return false;
-            if (!r.consume(':')) return false;
+            if (!r.read_string(k)) return fail_err(err_out, "Campo inválido en una entrega");
+            if (!r.consume(':')) return fail_err(err_out, "JSON de entregas inválido");
             if (k == "id") {
-                if (!r.read_uint32(d.id)) return false;
+                if (!r.read_uint32(d.id)) return fail_err(err_out, "id de entrega inválido");
             } else if (k == "title") {
-                if (!r.read_string(d.title)) return false;
+                if (!r.read_string(d.title)) return fail_err(err_out, "Título de entrega inválido");
             } else if (k == "target_day_key") {
-                if (!r.read_uint32(d.target_day_key)) return false;
+                if (!r.read_uint32(d.target_day_key)) return fail_err(err_out, "Fecha de entrega inválida");
             } else if (k == "from_ics") {
-                if (!r.read_bool(d.from_ics)) return false;
+                if (!r.read_bool(d.from_ics)) return fail_err(err_out, "Campo from_ics inválido");
             } else {
-                r.skip_value();
+                if (!r.skip_value()) return fail_err(err_out, "JSON de entregas inválido");
             }
-            if (!consume_next_or_end(r, '}')) return false;
+            if (!consume_next_or_end(r, '}')) return fail_err(err_out, "JSON de entregas inválido");
         }
-        if (!r.consume('}')) return false;
-        if (d.title.size() > MAX_TITLE_LEN) return false;
+        if (!r.consume('}')) return fail_err(err_out, "JSON de entregas inválido");
+        if (d.title.size() > MAX_TITLE_LEN) {
+            return fail_err(err_out, "Título de entrega demasiado largo (máx. 120 bytes)");
+        }
         if (d.id == 0) d.id = next_id;
         if (d.id >= next_id) next_id = d.id + 1;
         if (!d.title.empty() && is_valid_day_key(d.target_day_key)) {
             out.push_back(d);
         } else if (!d.title.empty()) {
-            return false;
+            return fail_err(err_out, "Fecha de entrega inválida");
         }
-        if (!consume_next_or_end(r, ']')) return false;
+        if (!consume_next_or_end(r, ']')) return fail_err(err_out, "JSON de entregas inválido");
     }
-    if (!r.consume(']')) return false;
+    if (!r.consume(']')) return fail_err(err_out, "JSON de entregas inválido");
     r.skip_ws();
-    if (!r.eof()) return false;
+    if (!r.eof()) return fail_err(err_out, "JSON de entregas inválido");
     deadlines = std::move(out);
     return true;
 }
@@ -578,40 +625,46 @@ std::string serialize_quotes(const std::vector<QuoteItem>& quotes) {
     return os.str();
 }
 
-bool deserialize_quotes(const std::string& json, std::vector<QuoteItem>& quotes) {
+bool deserialize_quotes(const std::string& json, std::vector<QuoteItem>& quotes, std::string* err_out) {
+    if (err_out) err_out->clear();
     TinyJson::Reader r(json);
-    if (!r.consume('[')) return false;
+    if (!r.consume('[')) return fail_err(err_out, "JSON de frases inválido");
     std::vector<QuoteItem> out;
     while (!r.eof() && r.peek() != ']') {
-        if (out.size() >= MAX_QUOTES) return false;
-        if (!r.consume('{')) return false;
+        if (out.size() >= MAX_QUOTES) return fail_err(err_out, "Demasiadas frases (máx. 60)");
+        if (!r.consume('{')) return fail_err(err_out, "JSON de frases inválido");
         QuoteItem q;
         while (!r.eof() && r.peek() != '}') {
             std::string k;
-            if (!r.read_string(k)) return false;
-            if (!r.consume(':')) return false;
+            if (!r.read_string(k)) return fail_err(err_out, "Campo inválido en una frase");
+            if (!r.consume(':')) return fail_err(err_out, "JSON de frases inválido");
             if (k == "text") {
-                if (!r.read_string(q.text)) return false;
+                if (!r.read_string(q.text)) return fail_err(err_out, "Texto de frase inválido");
             } else if (k == "author") {
-                if (!r.read_string(q.author)) return false;
+                if (!r.read_string(q.author)) return fail_err(err_out, "Autor de frase inválido");
             } else if (k == "tone") {
                 std::string t;
-                if (!r.read_string(t)) return false;
+                if (!r.read_string(t)) return fail_err(err_out, "Tono de frase inválido");
                 q.tone = (t == "tough" || t == "presion" || t == "cana") ? QuoteTone::TOUGH : QuoteTone::MOTIVATE;
             } else {
-                r.skip_value();
+                if (!r.skip_value()) return fail_err(err_out, "JSON de frases inválido");
             }
-            if (!consume_next_or_end(r, '}')) return false;
+            if (!consume_next_or_end(r, '}')) return fail_err(err_out, "JSON de frases inválido");
         }
-        if (!r.consume('}')) return false;
-        if (q.text.size() > MAX_QUOTE_LEN || q.author.size() > MAX_NAME_LEN) return false;
+        if (!r.consume('}')) return fail_err(err_out, "JSON de frases inválido");
+        if (q.text.size() > MAX_QUOTE_LEN) {
+            return fail_err(err_out, "Texto de frase demasiado largo (máx. 240 bytes)");
+        }
+        if (q.author.size() > MAX_NAME_LEN) {
+            return fail_err(err_out, "Autor de frase demasiado largo (máx. 64 bytes)");
+        }
         if (!q.text.empty()) out.push_back(q);
-        if (!consume_next_or_end(r, ']')) return false;
+        if (!consume_next_or_end(r, ']')) return fail_err(err_out, "JSON de frases inválido");
     }
-    if (!r.consume(']')) return false;
+    if (!r.consume(']')) return fail_err(err_out, "JSON de frases inválido");
     r.skip_ws();
-    if (!r.eof()) return false;
-    if (out.empty()) return false;
+    if (!r.eof()) return fail_err(err_out, "JSON de frases inválido");
+    if (out.empty()) return fail_err(err_out, "Debe haber al menos una frase válida");
     quotes = std::move(out);
     return true;
 }
@@ -676,7 +729,7 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
         } else if (k == "bonsai_species") {
             if (!r.read_int(out.bonsai_species)) return false;
         } else if (k == "badges_mask" || k == "challenges_won" || k == "crates_opened") {
-            r.skip_value();
+            if (!r.skip_value()) return false;
         } else if (k == "history") {
             if (!r.consume('[')) return false;
             has_history = true;
@@ -699,7 +752,7 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
                     } else if (hk == "abandoned") {
                         if (!r.read_int(rec.abandoned)) return false;
                     } else {
-                        r.skip_value();
+                        if (!r.skip_value()) return false;
                     }
                     if (!consume_next_or_end(r, '}')) return false;
                 }
@@ -714,7 +767,7 @@ bool deserialize_stats(const std::string& json, AppStats& stats) {
             }
             if (!r.consume(']')) return false;
         } else {
-            r.skip_value();
+            if (!r.skip_value()) return false;
         }
         if (!consume_next_or_end(r, '}')) return false;
     }

@@ -119,6 +119,12 @@ enum class ScreenMode : uint8_t {
     ZEN_BREAK         // 3-step guided breathing/eyes/posture break reward
 };
 
+enum class PauseAction : uint8_t {
+    RESUME = 0,
+    COMPLETE_TASK = 1,
+    EXIT_OR_FINISH = 2
+};
+
 // Compact runtime state (persisted in RTC_DATA_ATTR across ESP32-S3 deep sleep)
 struct SessionState {
     ScreenMode screen = ScreenMode::IDLE;
@@ -131,9 +137,16 @@ struct SessionState {
     bool warmup_extended = false;     // Extended from 5-min warmup into full block (avoid double count)
     int current_cycle = 1;            // 1..cycles_before_long
     bool is_long_break = false;
-    int menu_idx = 0;                 // Selected row in MENU (0..5 primary, 0..4 secondary)
-    bool menu_secondary = false;      // false=primary launcher, true="Más opciones"
-    int zen_step = 0;                 // 0..2 in ZEN_BREAK
+    int menu_idx = 0;                 // Selected row in MENU (0..6 primary, 0..4 secondary)
+    bool menu_secondary = false;      // false=MENÚ PRINCIPAL (7), true=AJUSTES Y WEB (5)
+    int zen_step = 0;                 // Legacy field (0..2)
+    uint8_t pause_action_idx = 0;     // Selected action in POMODORO_PAUSED / FLOWTIME_PAUSED
+    uint8_t break_action_idx = 0;     // Selected action in POMODORO_BREAK (0=Saltar, 1=Inicio)
+    uint8_t warmup_action_idx = 0;    // Selected action in WARMUP_DONE (0=Seguir, 1=Flowtime, 2=Terminar)
+    uint8_t break_tip_idx = 0;        // Rotating calm break tip index
+    uint8_t stats_action_idx = 0;     // Selected action in STATS when replant available (0=Volver, 1=Replantar)
+    bool stats_confirm_replant = false; // 2-step confirmation for Bonsai replant in STATS
+    bool web_connecting = false;      // Pre-render "CONECTANDO WI-FI..." before blocking STA connect
     bool block_end_flash = false;     // Triggers peripheral invert-flash on block completion
     int selected_task_idx = 0;
     int selected_deadline_idx = 0;

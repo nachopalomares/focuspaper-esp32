@@ -3,6 +3,7 @@
 #include "esp32_platform.h"
 #include "config_pins.h"
 #include "core/battery_filter.h"
+#include "core/button_fsm.h"
 #include "core/ics_parser.h"
 #include "core/json_tiny.h"
 #include "core/task_sync_parser.h"
@@ -46,7 +47,7 @@ esp_err_t esp_crt_bundle_attach(void* conf);
 
 namespace {
 
-constexpr uint32_t RTC_MAGIC = 0xF0C52130u;
+constexpr uint32_t RTC_MAGIC = 0xF0C52131u;
 constexpr uint32_t RTC_VERSION = 3u;
 
 constexpr size_t MAX_FILE_BYTES = 131072u;   // 128 KB cap for LittleFS reads/writes
@@ -55,17 +56,24 @@ constexpr size_t MAX_ICS_BYTES  = 131072u;   // 128 KB streaming cap for .ics pa
 constexpr size_t MAX_TASKS_BYTES = 65536u;   // 64 KB streaming cap for Google Tasks JSON
 constexpr size_t MAX_OTA_BYTES  = 3145728u;  // 3 MB cap for OTA firmware image (fits 3.18 MB partition)
 constexpr uint32_t RTC_FB_MAGIC = 0xF0C5FB01u;
-constexpr uint32_t RTC_BAT_MAGIC = 0xF0C5BA01u;
+constexpr uint32_t RTC_BAT_MAGIC = 0xF0C5BA02u;
 
 constexpr float LOW_BATTERY_NO_WIFI_V = 3.40f;
 constexpr float LOW_BATTERY_NO_OTA_V  = 3.55f;
+constexpr float USB_POWERED_THRESHOLD_V = 4.30f;
 
-constexpr uint32_t LONG_MS = 750;
-constexpr uint32_t DOUBLE_MS = 250;
-constexpr uint32_t DEBOUNCE_MS = 25;
+constexpr uint64_t BTN_TIMER_PERIOD_US = 5000ULL;
+constexpr size_t   BTN_QUEUE_CAP = 4;
 constexpr uint32_t IDLE_AWAKE_GRACE_MS = 4000;
 constexpr uint32_t LIGHT_SLEEP_GRACE_MS = 1500;
 constexpr uint32_t PAUSED_DEEP_SLEEP_FALLBACK_MS = 300000; // 5 min idle on paused/confirm -> deep sleep
+
+bool battery_voltage_safe(float volts, bool usb_powered, float min_v) {
+    if (usb_powered) return true;
+    // Fail-closed on invalid/disconnected ADC readings when not USB-powered.
+    if (volts <= 0.5f) return false;
+    return volts >= min_v;
+}
 
 constexpr const char* CSP_HEADER_VALUE =
     "default-src 'self'; script-src 'self' 'unsafe-inline'; "
@@ -74,6 +82,7 @@ constexpr const char* CSP_HEADER_VALUE =
 
 const char* COLLECTED_HEADERS[] = {
     "X-FocusPaper",
+    "X-FocusPaper-Pin",
     "Origin",
     "Host",
     "Content-Type"
@@ -114,6 +123,7 @@ struct RtcBattery {
 };
 
 RTC_DATA_ATTR RtcBattery g_rtc_bat = {0, {}};
+RTC_DATA_ATTR int64_t g_last_ntp_sync_epoch = 0;
 
 bool rtc_fb_valid(const RtcFramebuffer& fb) {
     return fb.magic == RTC_FB_MAGIC &&
@@ -156,7 +166,9 @@ public:
         drawBitmap(0, 0, prev_fb, DisplaySpec::WIDTH, DisplaySpec::HEIGHT, WHITE, BLACK);
         fastmode_secondpass = true;
         writePage();
+#if HELTEC_WP_REV != 11
         endImageTxQuiet();
+#endif
         fastmode_secondpass = false;
     }
 };
@@ -167,48 +179,99 @@ WebServer g_server(80);
 DNSServer g_dns;
 bool g_server_active = false;
 bool g_dns_active = false;
+bool g_in_web_request = false;
+bool g_deferred_stop_portal = false;
 AppController* g_web_app = nullptr;
+Esp32HeltecPlatform* g_platform_instance = nullptr;
 
-// Single physical PRG button (GPIO 0) gesture state with 35 ms debounce
-struct PrgButton {
-    bool raw_down = false;
-    bool down = false;
-    uint32_t last_edge_ms = 0;
-    uint32_t down_ms = 0;
-    bool long_fired = false;
-    int clicks = 0;
-    uint32_t release_ms = 0;
-    bool ever_pressed_since_wake = false;
-};
+// Unified 5 ms esp_timer-driven Button FSM & portMUX-guarded event ring buffer (capacity 4)
+portMUX_TYPE g_btn_mux = portMUX_INITIALIZER_UNLOCKED;
+fp::ButtonFsm g_btn_fsm;
+esp_timer_handle_t g_btn_timer = nullptr;
+bool g_btn_timer_running = false;
+ButtonEvent g_btn_queue[BTN_QUEUE_CAP] = {};
+size_t g_btn_q_head = 0;
+size_t g_btn_q_tail = 0;
+size_t g_btn_q_count = 0;
 
-PrgButton g_prg;
+void clear_btn_queue_locked() {
+    g_btn_q_head = 0;
+    g_btn_q_tail = 0;
+    g_btn_q_count = 0;
+}
 
-// Hardware-interrupt tap buffer active only while g_epd.update() blocks the main loop
-volatile bool g_epd_busy = false;
-volatile bool g_isr_down = false;
-volatile int64_t g_isr_edge_us = 0;
-volatile int g_isr_queued_taps = 0;
+void push_btn_event_locked(const ButtonEvent& ev) {
+    if (g_btn_q_count >= BTN_QUEUE_CAP) {
+        return; // Drop excess bounce events while preserving the first queued gestures
+    }
+    g_btn_queue[g_btn_q_tail] = ev;
+    g_btn_q_tail = (g_btn_q_tail + 1) % BTN_QUEUE_CAP;
+    g_btn_q_count++;
+}
 
-void IRAM_ATTR prg_busy_isr() {
-    if (!g_epd_busy) return;
-    int64_t now_us = esp_timer_get_time();
-    if ((now_us - g_isr_edge_us) < 25000) return; // 25 ms debounce
-    bool low = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
-    if (low && !g_isr_down) {
-        g_isr_down = true;
-        g_isr_edge_us = now_us;
-    } else if (!low && g_isr_down) {
-        g_isr_down = false;
-        g_isr_edge_us = now_us;
-        if (g_isr_queued_taps < 6) {
-            g_isr_queued_taps = g_isr_queued_taps + 1;
+bool pop_btn_event(ButtonEvent& out) {
+    bool ok = false;
+    portENTER_CRITICAL(&g_btn_mux);
+    if (g_btn_q_count > 0) {
+        out = g_btn_queue[g_btn_q_head];
+        g_btn_q_head = (g_btn_q_head + 1) % BTN_QUEUE_CAP;
+        g_btn_q_count--;
+        ok = true;
+    }
+    portEXIT_CRITICAL(&g_btn_mux);
+    return ok;
+}
+
+void btn_timer_cb(void*) {
+    const bool raw_down = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&g_btn_mux);
+    const ButtonEvent ev = g_btn_fsm.tick(raw_down, now);
+    if (ev.gesture != ButtonGesture::NONE) {
+        push_btn_event_locked(ev);
+    }
+    portEXIT_CRITICAL(&g_btn_mux);
+}
+
+void start_btn_timer() {
+    if (g_btn_timer == nullptr) {
+        esp_timer_create_args_t args{};
+        args.callback = btn_timer_cb;
+        args.arg = nullptr;
+        args.dispatch_method = ESP_TIMER_TASK;
+        args.name = "fp_btn";
+        args.skip_unhandled_events = true;
+        if (esp_timer_create(&args, &g_btn_timer) != ESP_OK) {
+            Serial.println("[BTN] esp_timer_create failed");
+            return;
+        }
+    }
+    if (!g_btn_timer_running) {
+        if (esp_timer_start_periodic(g_btn_timer, BTN_TIMER_PERIOD_US) == ESP_OK) {
+            g_btn_timer_running = true;
         }
     }
 }
 
+void stop_btn_timer() {
+    if (g_btn_timer != nullptr && g_btn_timer_running) {
+        esp_timer_stop(g_btn_timer);
+        g_btn_timer_running = false;
+    }
+}
+
+void reset_btn_fsm_to_pin() {
+    const bool raw_down = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&g_btn_mux);
+    g_btn_fsm.reset(raw_down, now);
+    clear_btn_queue_locked();
+    portEXIT_CRITICAL(&g_btn_mux);
+}
+
 std::string generate_ap_password() {
     // 8-char alphanumeric WPA2 passphrase (unambiguous alphabet), seeded from eFuse MAC + TRNG
-    static const char ALPHABET[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    static const char ALPHABET[] = "ACDEFGHJKLMNPQRTUVWXYZ234679";
     constexpr size_t ALPH_LEN = sizeof(ALPHABET) - 1;
     uint64_t mac = ESP.getEfuseMac();
     uint32_t r1 = esp_random() ^ static_cast<uint32_t>(mac);
@@ -224,6 +287,34 @@ std::string generate_ap_password() {
         r2 /= ALPH_LEN;
     }
     return pass;
+}
+
+std::string generate_portal_pin() {
+    // 6-char unambiguous session PIN (no 0/O/1/I/5/S/8/B) generated with hardware TRNG
+    static const char ALPHABET[] = "ACDEFGHJKLMNPQRTUVWXYZ234679";
+    constexpr size_t ALPH_LEN = sizeof(ALPHABET) - 1;
+    std::string pin;
+    pin.reserve(6);
+    for (int i = 0; i < 6; ++i) {
+        pin.push_back(ALPHABET[esp_random() % ALPH_LEN]);
+    }
+    return pin;
+}
+
+RequestMeta build_request_meta() {
+    RequestMeta meta;
+    meta.x_focuspaper = g_server.header("X-FocusPaper").c_str();
+    meta.origin = g_server.header("Origin").c_str();
+    meta.host = g_server.header("Host").c_str();
+    meta.content_type = g_server.header("Content-Type").c_str();
+    meta.pin = g_server.header("X-FocusPaper-Pin").c_str();
+    return meta;
+}
+
+void append_sync_error(std::string& dst, const char* msg) {
+    if (!msg || !msg[0]) return;
+    if (!dst.empty()) dst += " · ";
+    dst += msg;
 }
 
 std::string to_lower_ascii(const std::string& s) {
@@ -314,16 +405,30 @@ void route_web_request() {
         body.assign(plain.c_str(), plain.length());
     }
 
-    HttpResponse res = WebApi::handle_request(*g_web_app, method, path, body);
+    RequestMeta meta = build_request_meta();
+    g_in_web_request = true;
+    g_deferred_stop_portal = false;
+    HttpResponse res = WebApi::handle_request(*g_web_app, method, path, body, meta);
     if (method == "HEAD") {
         g_server.send(res.status_code, res.content_type.c_str(), "");
     } else {
         g_server.send(res.status_code, res.content_type.c_str(), res.body.c_str());
     }
+    g_server.client().flush();
+    g_in_web_request = false;
+
+    if (g_deferred_stop_portal) {
+        g_deferred_stop_portal = false;
+        delay(120);
+        if (g_platform_instance) {
+            g_platform_instance->stop_web_portal();
+        }
+    }
 }
 
 // Browser OTA upload state
 bool g_ota_csrf_ok = false;
+bool g_ota_pin_ok = false;
 bool g_ota_ok = false;
 bool g_ota_started = false;
 size_t g_ota_total = 0;
@@ -334,7 +439,12 @@ float g_ota_bat_v = 4.0f;
 void handle_ota_upload() {
     HTTPUpload& upload = g_server.upload();
     if (upload.status == UPLOAD_FILE_START) {
+        if (g_ota_started) {
+            Update.abort();
+            g_ota_started = false;
+        }
         g_ota_csrf_ok = validate_post_csrf();
+        g_ota_pin_ok = false;
         g_ota_ok = false;
         g_ota_started = false;
         g_ota_total = 0;
@@ -346,12 +456,30 @@ void handle_ota_upload() {
             g_ota_error = "csrf rejected";
             return;
         }
-        if (g_ota_bat_v > 0.5f && g_ota_bat_v < LOW_BATTERY_NO_OTA_V) {
+        if (!g_web_app) {
+            g_ota_status_code = 503;
+            g_ota_error = "Not ready";
+            return;
+        }
+        RequestMeta meta = build_request_meta();
+        g_ota_pin_ok = WebApi::validate_pin(*g_web_app, meta);
+        if (!g_ota_pin_ok) {
+            g_ota_status_code = 401;
+            g_ota_error = "PIN requerido o inválido";
+            return;
+        }
+        bool ota_usb = (g_ota_bat_v >= USB_POWERED_THRESHOLD_V);
+        if (g_platform_instance) {
+            SensorData bat = g_platform_instance->read_sensors();
+            g_ota_bat_v = bat.battery_v;
+            ota_usb = bat.usb_powered;
+        }
+        if (!battery_voltage_safe(g_ota_bat_v, ota_usb, LOW_BATTERY_NO_OTA_V)) {
             g_ota_status_code = 400;
             g_ota_error = "Bateria baja para OTA (conecta USB-C)";
             return;
         }
-        if (g_web_app) g_web_app->touch_web_activity();
+        g_web_app->touch_web_activity();
         if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
             g_ota_status_code = 500;
             g_ota_error = "Update.begin fallo";
@@ -360,7 +488,7 @@ void handle_ota_upload() {
         g_ota_started = true;
         Serial.printf("[OTA] Start file=%s\n", upload.filename.c_str());
     } else if (upload.status == UPLOAD_FILE_WRITE) {
-        if (!g_ota_started || !g_ota_error.empty()) return;
+        if (!g_ota_csrf_ok || !g_ota_pin_ok || !g_ota_started || !g_ota_error.empty()) return;
         if (g_web_app) g_web_app->touch_web_activity();
         if (g_ota_total == 0 && upload.currentSize > 0) {
             if (upload.buf[0] != 0xE9) {
@@ -388,7 +516,7 @@ void handle_ota_upload() {
         }
         g_ota_total += written;
     } else if (upload.status == UPLOAD_FILE_END) {
-        if (!g_ota_started || !g_ota_error.empty()) return;
+        if (!g_ota_csrf_ok || !g_ota_pin_ok || !g_ota_started || !g_ota_error.empty()) return;
         if (g_ota_total > 0 && Update.end(true)) {
             g_ota_ok = true;
             g_ota_started = false;
@@ -411,13 +539,21 @@ void handle_ota_upload() {
 
 void handle_ota_finish() {
     send_security_headers();
-    if (!g_ota_ok) {
+    if (!g_ota_csrf_ok || !g_ota_pin_ok || !g_ota_ok) {
         std::string msg = g_ota_error.empty() ? "OTA fallida" : g_ota_error;
-        std::string body = "{\"ok\":false,\"error\":\"" + TinyJson::escape(msg) + "\"}";
+        std::string body = "{\"ok\":false,\"error\":\"" + TinyJson::escape(msg) + "\"";
+        if (g_ota_status_code == 401) {
+            body += ",\"pin_required\":true";
+        }
+        body += "}";
         g_server.send(g_ota_status_code, "application/json; charset=utf-8", body.c_str());
         return;
     }
+    if (g_platform_instance && g_web_app) {
+        g_platform_instance->save_rtc_state(g_web_app->state());
+    }
     g_server.send(200, "application/json; charset=utf-8", "{\"ok\":true,\"rebooting\":true}");
+    g_server.client().flush();
     delay(400);
     Serial.flush();
     ESP.restart();
@@ -461,7 +597,9 @@ void set_spi_pins_low_power() {
 
 } // namespace
 
-Esp32HeltecPlatform::Esp32HeltecPlatform() = default;
+Esp32HeltecPlatform::Esp32HeltecPlatform() {
+    g_platform_instance = this;
+}
 
 void Esp32HeltecPlatform::begin() {
     Serial.begin(115200);
@@ -473,11 +611,6 @@ void Esp32HeltecPlatform::begin() {
 
     // 1. Single user button PRG (GPIO 0, active LOW)
     pinMode(Pins::BTN_PRG, INPUT_PULLUP);
-    g_epd_busy = false;
-    g_isr_down = false;
-    g_isr_edge_us = 0;
-    g_isr_queued_taps = 0;
-    attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
 
     // 2. Keep Wi-Fi & BT OFF at boot for ~20 uA deep sleep and safe ADC2 battery reading
     WiFi.mode(WIFI_OFF);
@@ -505,27 +638,31 @@ void Esp32HeltecPlatform::begin() {
         Serial.println("[FS] LittleFS mount failed; skipping silent format to preserve user data.");
     }
 
-    // 6. Track wakeup source & capture EXT0 button press so the first tap is never lost
+    // 6. Track wakeup source & qualify EXT0 button press before starting the 5 ms timer FSM.
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
     timer_wakeup_ = (cause == ESP_SLEEP_WAKEUP_TIMER);
 
-    uint32_t now = millis();
-    g_prg = {};
+    const uint32_t now = millis();
+    const bool pin_low = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
+    ever_pressed_since_wake_ = false;
+    portENTER_CRITICAL(&g_btn_mux);
+    clear_btn_queue_locked();
     if (cause == ESP_SLEEP_WAKEUP_EXT0) {
-        g_prg.ever_pressed_since_wake = true;
-        if (digitalRead(Pins::BTN_PRG) == LOW) {
-            g_prg.raw_down = true;
-            g_prg.down = true;
-            g_prg.last_edge_ms = now;
-            g_prg.down_ms = (now > 150) ? (now - 150) : 0;
-            g_prg.long_fired = false;
+        ever_pressed_since_wake_ = true;
+        if (pin_low) {
+            // User is actively holding PRG after waking: allow smooth LONG_PRESS or SHORT_PRESS.
+            g_btn_fsm.seed_wake_press(true, now);
         } else {
-            g_prg.raw_down = false;
-            g_prg.down = false;
-            g_prg.clicks = 1;
-            g_prg.release_ms = now;
+            // Deep-sleep EXT0 boot takes ~150-200 ms, so an intentional short tap (80-200 ms)
+            // normally releases before begin() runs; queue 1 SHORT_PRESS here (unlike Light Sleep).
+            g_btn_fsm.reset(false, now);
+            push_btn_event_locked({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
         }
+    } else {
+        g_btn_fsm.reset(pin_low, now);
     }
+    portEXIT_CRITICAL(&g_btn_mux);
+    start_btn_timer();
 
     epd_initialized_ = false;
     epd_fastmode_ = -1;
@@ -590,24 +727,12 @@ void Esp32HeltecPlatform::display_flush(const uint8_t* framebuffer, bool full_re
     }
 
     // Canvas1Bit uses 1=white, 0=black, row-aligned 32 bytes/row -> matches full framebuffer 1:1
+    // The 5 ms esp_timer continues sampling PRG cleanly throughout g_epd.update().
     g_epd.drawBitmap(0, 0, framebuffer, DisplaySpec::WIDTH, DisplaySpec::HEIGHT, WHITE, BLACK);
-    g_isr_down = (gpio_get_level(static_cast<gpio_num_t>(Pins::BTN_PRG)) == 0);
-    g_isr_edge_us = esp_timer_get_time();
-    g_epd_busy = true;
     g_epd.update();
-    g_epd_busy = false;
     save_rtc_fb(framebuffer);
     uint32_t post_ms = millis();
-    if (digitalRead(Pins::BTN_PRG) == LOW && !g_prg.down) {
-        g_prg.raw_down = true;
-        g_prg.down = true;
-        g_prg.last_edge_ms = post_ms;
-        g_prg.down_ms = post_ms;
-        g_prg.long_fired = false;
-        g_prg.ever_pressed_since_wake = true;
-        last_wake_was_timer_ = false;
-    }
-    if (!last_wake_was_timer_ && (!timer_wakeup_ || g_prg.ever_pressed_since_wake)) {
+    if (!last_wake_was_timer_ && (!timer_wakeup_ || ever_pressed_since_wake_)) {
         last_button_ms_ = post_ms;
     }
 }
@@ -658,7 +783,8 @@ void Esp32HeltecPlatform::read_battery_safe(int& pct, float& volts) {
 }
 
 bool Esp32HeltecPlatform::is_battery_safe_for_wifi() const {
-    return !(cached_bat_v_ > 0.5f && cached_bat_v_ < LOW_BATTERY_NO_WIFI_V);
+    const bool usb_powered = (cached_bat_v_ >= USB_POWERED_THRESHOLD_V);
+    return battery_voltage_safe(cached_bat_v_, usb_powered, LOW_BATTERY_NO_WIFI_V);
 }
 
 DateTime Esp32HeltecPlatform::get_datetime() {
@@ -684,7 +810,7 @@ uint64_t Esp32HeltecPlatform::get_epoch_seconds() {
 SensorData Esp32HeltecPlatform::read_sensors() {
     SensorData s;
     read_battery_safe(s.battery_pct, s.battery_v);
-    s.usb_powered = (s.battery_v >= 4.21f);
+    s.usb_powered = (s.battery_v >= USB_POWERED_THRESHOLD_V);
     s.time_synced = (time(nullptr) > 1700000000);
     return s;
 }
@@ -779,19 +905,25 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
     }
 
     if (sta_ok) {
+        const time_t prev_epoch = time(nullptr);
         sync_ntp_if_connected();
-        if (time(nullptr) < 1700000000) {
+        if (prev_epoch < 1700000000) {
             uint32_t nt0 = millis();
             while (time(nullptr) < 1700000000 && (millis() - nt0) < 2500) {
                 delay(100);
+            }
+            const time_t synced_epoch = time(nullptr);
+            if (synced_epoch >= 1700000000) {
+                g_last_ntp_sync_epoch = static_cast<int64_t>(synced_epoch);
             }
         }
         MDNS.begin("focuspaper");
         net_info_.ap_mode = false;
         net_info_.ssid = WiFi.SSID().c_str();
         net_info_.ap_password.clear();
+        net_info_.portal_pin = generate_portal_pin();
         net_info_.ip = WiFi.localIP().toString().c_str();
-        net_info_.url = "http://focuspaper.local";
+        net_info_.url = "http://" + net_info_.ip;
     } else {
         WiFi.mode(WIFI_AP);
         const char* ap_ssid = "FocusPaper-Setup";
@@ -805,6 +937,7 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
         net_info_.ap_mode = true;
         net_info_.ssid = ap_ssid;
         net_info_.ap_password = ap_pass;
+        net_info_.portal_pin.clear();
         net_info_.ip = ap_ip.toString().c_str();
         net_info_.url = "http://192.168.4.1";
     }
@@ -826,10 +959,16 @@ NetworkInfo Esp32HeltecPlatform::start_web_portal() {
     g_server.begin();
     g_server_active = true;
     net_info_.active = true;
+    reset_btn_fsm_to_pin();
     return net_info_;
 }
 
 void Esp32HeltecPlatform::stop_web_portal() {
+    if (g_in_web_request) {
+        g_deferred_stop_portal = true;
+        return;
+    }
+    g_deferred_stop_portal = false;
     if (g_dns_active) {
         g_dns.stop();
         g_dns_active = false;
@@ -850,27 +989,30 @@ NetworkInfo Esp32HeltecPlatform::get_network_info() {
     return net_info_;
 }
 
-bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
-                                           const std::string& wifi_pass,
-                                           const std::string& ical_url,
-                                           std::string& out_ics_payload,
-                                           const std::string& tasks_sync_url,
-                                           const std::vector<std::string>& completed_sync_ids,
-                                           std::string& out_tasks_json) {
-    out_ics_payload.clear();
-    out_tasks_json.clear();
-    if (wifi_ssid.empty()) return false;
+SyncResult Esp32HeltecPlatform::run_sync_detailed(const std::string& wifi_ssid,
+                                                  const std::string& wifi_pass,
+                                                  const std::string& ical_url,
+                                                  const std::string& tasks_sync_url,
+                                                  const std::vector<std::string>& completed_sync_ids,
+                                                  std::function<void(SyncStage)> progress_cb) {
+    SyncResult res;
+    if (wifi_ssid.empty()) {
+        res.error_detail = "Sin Wi-Fi";
+        return res;
+    }
 
     read_battery_safe(cached_bat_pct_, cached_bat_v_);
     if (!is_battery_safe_for_wifi()) {
         Serial.printf("[PWR] Refusing Wi-Fi sync: low battery %.2fV\n", cached_bat_v_);
-        return false;
+        res.error_detail = "Batería baja";
+        return res;
     }
 
-    bool was_portal = g_server_active;
-    if (sync_progress_cb_) sync_progress_cb_(SyncStage::WIFI);
+    const bool was_portal = g_server_active;
+    const bool was_ap_portal = was_portal && net_info_.ap_mode;
+    if (progress_cb) progress_cb(SyncStage::WIFI);
     if (WiFi.status() != WL_CONNECTED) {
-        WiFi.mode(was_portal ? WIFI_AP_STA : WIFI_STA);
+        WiFi.mode(was_ap_portal ? WIFI_AP_STA : WIFI_STA);
         WiFi.begin(wifi_ssid.c_str(), wifi_pass.c_str());
         uint32_t t0 = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
@@ -878,136 +1020,161 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         }
     }
 
-    bool wifi_ok = (WiFi.status() == WL_CONNECTED);
-    bool ntp_ok = false;
-    bool ics_ok = true;
-    bool tasks_ok = true;
+    res.wifi_ok = (WiFi.status() == WL_CONNECTED);
 
-    if (wifi_ok) {
-        // 1. Sync internal RTC via NTP (accept immediately if already synced)
-        if (sync_progress_cb_) sync_progress_cb_(SyncStage::NTP);
-        if (time(nullptr) >= 1700000000) {
-            ntp_ok = true;
+    if (res.wifi_ok) {
+        // 1. Periodic 24h NTP sync to eliminate RTC drift across weeks of deep sleep
+        if (progress_cb) progress_cb(SyncStage::NTP);
+        const time_t now_epoch = time(nullptr);
+        const bool need_ntp = (now_epoch < 1700000000) ||
+                              (g_last_ntp_sync_epoch <= 0) ||
+                              (static_cast<int64_t>(now_epoch) - g_last_ntp_sync_epoch >= 86400);
+        if (!need_ntp) {
+            res.ntp_ok = true;
         } else {
             sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
             sync_ntp_if_connected();
             uint32_t nt0 = millis();
             while (millis() - nt0 < 8000) {
-                if (time(nullptr) >= 1700000000) {
-                    ntp_ok = true;
+                const time_t cur = time(nullptr);
+                if (cur >= 1700000000 &&
+                    (now_epoch < 1700000000 || sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED)) {
+                    res.ntp_ok = true;
+                    g_last_ntp_sync_epoch = static_cast<int64_t>(cur);
                     break;
                 }
                 delay(100);
             }
         }
-        Serial.printf("[SYNC] wifi=%d ntp=%d epoch=%ld\n",
-                      wifi_ok ? 1 : 0,
-                      ntp_ok ? 1 : 0,
-                      static_cast<long>(time(nullptr)));
+        if (!res.ntp_ok) {
+            append_sync_error(res.error_detail, "Error NTP");
+        }
+        Serial.printf("[SYNC] wifi=%d ntp=%d epoch=%ld last_ntp=%lld\n",
+                      res.wifi_ok ? 1 : 0,
+                      res.ntp_ok ? 1 : 0,
+                      static_cast<long>(time(nullptr)),
+                      static_cast<long long>(g_last_ntp_sync_epoch));
 
-        if ((!ical_url.empty() || !tasks_sync_url.empty()) && sync_progress_cb_) {
-            sync_progress_cb_(SyncStage::FETCHING);
+        if ((!ical_url.empty() || !tasks_sync_url.empty()) && progress_cb) {
+            progress_cb(SyncStage::FETCHING);
         }
 
-        // 2. Fetch Apple iCloud calendar (.ics) over HTTPS with Mozilla root CA bundle
+        // 2. Fetch Apple iCloud calendar (.ics) in its own scope so TLS buffers (~40 KB)
+        //    are completely freed before starting the Google Tasks HTTPS request.
         if (!ical_url.empty()) {
-            ics_ok = false;
-            std::string url = IcsParser::normalize_url(ical_url);
-            if (IcsParser::starts_with_ci(url, "https://")) {
-                IcsStreamCtx ctx;
-                ctx.out = &out_ics_payload;
-                ctx.max_bytes = MAX_ICS_BYTES;
-                ctx.overflow = false;
+            res.ics_requested = true;
+            {
+                std::string url = IcsParser::normalize_url(ical_url);
+                if (IcsParser::starts_with_ci(url, "https://")) {
+                    IcsStreamCtx ctx;
+                    ctx.out = &res.ics_raw;
+                    ctx.max_bytes = MAX_ICS_BYTES;
+                    ctx.overflow = false;
 
-                auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
-                cfg->url = url.c_str();
-                cfg->event_handler = ics_http_event_handler;
-                cfg->user_data = &ctx;
-                cfg->crt_bundle_attach = esp_crt_bundle_attach;
-                cfg->timeout_ms = 12000;
-                cfg->max_redirection_count = 4;
-                cfg->disable_auto_redirect = false;
-                cfg->buffer_size = 4096;
-                cfg->buffer_size_tx = 1024;
+                    auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
+                    cfg->url = url.c_str();
+                    cfg->event_handler = ics_http_event_handler;
+                    cfg->user_data = &ctx;
+                    cfg->crt_bundle_attach = esp_crt_bundle_attach;
+                    cfg->timeout_ms = 12000;
+                    cfg->max_redirection_count = 4;
+                    cfg->disable_auto_redirect = false;
+                    cfg->buffer_size = 4096;
+                    cfg->buffer_size_tx = 1024;
 
-                esp_http_client_handle_t client = esp_http_client_init(cfg.get());
-                if (client) {
-                    esp_err_t err = esp_http_client_perform(client);
-                    int status = esp_http_client_get_status_code(client);
-                    esp_http_client_cleanup(client);
-                    Serial.printf("[SYNC] http err=%d status=%d bytes=%u overflow=%d\n",
-                                  static_cast<int>(err),
-                                  status,
-                                  static_cast<unsigned>(out_ics_payload.size()),
-                                  ctx.overflow ? 1 : 0);
-                    if (err == ESP_OK && status == 200 && !ctx.overflow) {
-                        ics_ok = true;
-                    } else {
-                        out_ics_payload.clear();
+                    esp_http_client_handle_t client = esp_http_client_init(cfg.get());
+                    if (client) {
+                        esp_err_t err = esp_http_client_perform(client);
+                        int status = esp_http_client_get_status_code(client);
+                        esp_http_client_cleanup(client);
+                        Serial.printf("[SYNC] http err=%d status=%d bytes=%u overflow=%d\n",
+                                      static_cast<int>(err),
+                                      status,
+                                      static_cast<unsigned>(res.ics_raw.size()),
+                                      ctx.overflow ? 1 : 0);
+                        if (err == ESP_OK && status == 200 && !ctx.overflow) {
+                            res.ics_ok = true;
+                        } else {
+                            res.ics_raw.clear();
+                            res.ics_raw.shrink_to_fit();
+                        }
                     }
                 }
+            }
+            if (!res.ics_ok) {
+                append_sync_error(res.error_detail, "Error Calendario");
             }
         }
 
         // 3. Fetch Google Tasks over HTTPS via Apps Script web app (follows 302 to script.googleusercontent.com)
         if (!tasks_sync_url.empty()) {
-            tasks_ok = false;
-            if (IcsParser::starts_with_ci(tasks_sync_url, "https://")) {
-                std::string req_url = tasks_sync_url;
-                std::string done_csv;
-                size_t done_sent = 0;
-                for (const auto& cid : completed_sync_ids) {
-                    if (done_sent >= 12) break;
-                    if (cid.empty()) continue;
-                    std::string enc = TaskSyncParser::url_encode(cid);
-                    size_t extra = (done_csv.empty() ? 6 : 1) + enc.size();
-                    if (req_url.size() + done_csv.size() + extra >= 1850) break;
-                    if (!done_csv.empty()) done_csv.push_back(',');
-                    done_csv += enc;
-                    done_sent++;
-                }
-                if (!done_csv.empty()) {
-                    req_url += (req_url.find('?') == std::string::npos) ? "?done=" : "&done=";
-                    req_url += done_csv;
-                }
+            res.tasks_requested = true;
+            {
+                if (IcsParser::starts_with_ci(tasks_sync_url, "https://")) {
+                    std::string req_url = tasks_sync_url;
+                    std::string done_csv;
+                    size_t done_sent = 0;
+                    for (const auto& cid : completed_sync_ids) {
+                        if (done_sent >= 12) break;
+                        if (cid.empty()) continue;
+                        std::string enc = TaskSyncParser::url_encode(cid);
+                        size_t extra = (done_csv.empty() ? 6 : 1) + enc.size();
+                        if (req_url.size() + done_csv.size() + extra >= 1850) break;
+                        if (!done_csv.empty()) done_csv.push_back(',');
+                        done_csv += enc;
+                        done_sent++;
+                    }
+                    if (!done_csv.empty()) {
+                        req_url += (req_url.find('?') == std::string::npos) ? "?done=" : "&done=";
+                        req_url += done_csv;
+                    }
 
-                IcsStreamCtx ctx;
-                ctx.out = &out_tasks_json;
-                ctx.max_bytes = MAX_TASKS_BYTES;
-                ctx.overflow = false;
+                    IcsStreamCtx ctx;
+                    ctx.out = &res.tasks_raw;
+                    ctx.max_bytes = MAX_TASKS_BYTES;
+                    ctx.overflow = false;
 
-                auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
-                cfg->url = req_url.c_str();
-                cfg->event_handler = ics_http_event_handler;
-                cfg->user_data = &ctx;
-                cfg->crt_bundle_attach = esp_crt_bundle_attach;
-                cfg->timeout_ms = 15000;
-                cfg->max_redirection_count = 5;
-                cfg->disable_auto_redirect = false;
-                cfg->buffer_size = 4096;
-                cfg->buffer_size_tx = 2048;
+                    auto cfg = std::unique_ptr<esp_http_client_config_t>(new esp_http_client_config_t{});
+                    cfg->url = req_url.c_str();
+                    cfg->event_handler = ics_http_event_handler;
+                    cfg->user_data = &ctx;
+                    cfg->crt_bundle_attach = esp_crt_bundle_attach;
+                    cfg->timeout_ms = 15000;
+                    cfg->max_redirection_count = 5;
+                    cfg->disable_auto_redirect = false;
+                    cfg->buffer_size = 4096;
+                    cfg->buffer_size_tx = 2048;
 
-                esp_http_client_handle_t client = esp_http_client_init(cfg.get());
-                if (client) {
-                    esp_http_client_set_header(client, "Accept", "application/json");
-                    esp_err_t err = esp_http_client_perform(client);
-                    int status = esp_http_client_get_status_code(client);
-                    esp_http_client_cleanup(client);
-                    Serial.printf("[SYNC] tasks err=%d status=%d bytes=%u done_sent=%u overflow=%d\n",
-                                  static_cast<int>(err),
-                                  status,
-                                  static_cast<unsigned>(out_tasks_json.size()),
-                                  static_cast<unsigned>(done_sent),
-                                  ctx.overflow ? 1 : 0);
-                    if (err == ESP_OK && status == 200 && !ctx.overflow) {
-                        tasks_ok = true;
-                    } else {
-                        out_tasks_json.clear();
+                    esp_http_client_handle_t client = esp_http_client_init(cfg.get());
+                    if (client) {
+                        esp_http_client_set_header(client, "Accept", "application/json");
+                        esp_err_t err = esp_http_client_perform(client);
+                        int status = esp_http_client_get_status_code(client);
+                        esp_http_client_cleanup(client);
+                        const bool has_error_key = (res.tasks_raw.find("\"error\"") != std::string::npos);
+                        Serial.printf("[SYNC] tasks err=%d status=%d bytes=%u done_sent=%u overflow=%d err_json=%d\n",
+                                      static_cast<int>(err),
+                                      status,
+                                      static_cast<unsigned>(res.tasks_raw.size()),
+                                      static_cast<unsigned>(done_sent),
+                                      ctx.overflow ? 1 : 0,
+                                      has_error_key ? 1 : 0);
+                        if (err == ESP_OK && status == 200 && !ctx.overflow &&
+                            !res.tasks_raw.empty() && !has_error_key) {
+                            res.tasks_ok = true;
+                        } else {
+                            res.tasks_raw.clear();
+                            res.tasks_raw.shrink_to_fit();
+                        }
                     }
                 }
             }
+            if (!res.tasks_ok) {
+                append_sync_error(res.error_detail, "Error Tasks");
+            }
         }
     } else {
+        res.error_detail = "Sin Wi-Fi";
         Serial.printf("[SYNC] wifi=0 ntp=0 epoch=%ld\n", static_cast<long>(time(nullptr)));
     }
 
@@ -1015,8 +1182,35 @@ bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
         WiFi.disconnect(false);
         WiFi.mode(WIFI_OFF);
         last_wifi_off_ms_ = millis();
+    } else if (was_ap_portal) {
+        // Restore pure AP mode without disrupting the running SoftAP so phone portal stays stable
+        WiFi.disconnect(false);
+        WiFi.mode(WIFI_AP);
     }
-    return wifi_ok && ntp_ok && ics_ok && tasks_ok;
+    reset_btn_fsm_to_pin();
+    return res;
+}
+
+bool Esp32HeltecPlatform::run_nightly_sync(const std::string& wifi_ssid,
+                                           const std::string& wifi_pass,
+                                           const std::string& ical_url,
+                                           std::string& out_ics_payload,
+                                           const std::string& tasks_sync_url,
+                                           const std::vector<std::string>& completed_sync_ids,
+                                           std::string& out_tasks_json) {
+    SyncResult res = run_sync_detailed(
+        wifi_ssid, wifi_pass, ical_url, tasks_sync_url, completed_sync_ids, sync_progress_cb_);
+    out_ics_payload = std::move(res.ics_raw);
+    out_tasks_json = std::move(res.tasks_raw);
+    return res.wifi_ok && res.ntp_ok &&
+           (!res.ics_requested || res.ics_ok) &&
+           (!res.tasks_requested || res.tasks_ok);
+}
+
+void Esp32HeltecPlatform::set_button_multi_click_enabled(bool enabled) {
+    portENTER_CRITICAL(&g_btn_mux);
+    g_btn_fsm.set_multi_click_enabled(enabled);
+    portEXIT_CRITICAL(&g_btn_mux);
 }
 
 void Esp32HeltecPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {
@@ -1033,108 +1227,77 @@ void Esp32HeltecPlatform::poll_button_and_web(AppController& app) {
         g_server.handleClient();
     }
 
-    noInterrupts();
-    int queued_taps = g_isr_queued_taps;
-    g_isr_queued_taps = 0;
-    interrupts();
-    if (queued_taps > 0) {
-        uint32_t qnow = millis();
-        g_prg.ever_pressed_since_wake = true;
+    ButtonEvent ev;
+    for (size_t i = 0; i < BTN_QUEUE_CAP && pop_btn_event(ev); ++i) {
+        ever_pressed_since_wake_ = true;
         last_wake_was_timer_ = false;
-        last_button_ms_ = qnow;
-        ScreenMode scr = app.state().screen;
-        bool scrollable = (scr == ScreenMode::MENU ||
-                           scr == ScreenMode::TASKS ||
-                           scr == ScreenMode::DEADLINES ||
-                           scr == ScreenMode::POMODORO_EDIT ||
-                           scr == ScreenMode::ZEN_BREAK);
-        int dispatch_count = scrollable ? queued_taps : 1;
-        for (int i = 0; i < dispatch_count; ++i) {
-            app.on_button({ButtonId::PRG, ButtonGesture::SHORT_PRESS});
-        }
+        last_button_ms_ = millis();
+        app.on_button(ev);
     }
 
-    uint32_t now = millis();
-    bool raw = (digitalRead(Pins::BTN_PRG) == LOW);
-    if (raw != g_prg.raw_down) {
-        g_prg.raw_down = raw;
-        g_prg.last_edge_ms = now;
-    }
-
-    bool pressed = g_prg.down;
-    if ((now - g_prg.last_edge_ms) >= DEBOUNCE_MS) {
-        pressed = g_prg.raw_down;
-    }
-
-    if (pressed && !g_prg.down) {
-        g_prg.down = true;
-        g_prg.down_ms = now;
-        g_prg.long_fired = false;
-        g_prg.ever_pressed_since_wake = true;
+    portENTER_CRITICAL(&g_btn_mux);
+    const bool active_hold = g_btn_fsm.is_debounced_down() && !g_btn_fsm.is_stuck_low();
+    portEXIT_CRITICAL(&g_btn_mux);
+    if (active_hold) {
+        ever_pressed_since_wake_ = true;
         last_wake_was_timer_ = false;
-        last_button_ms_ = now;
-    } else if (!pressed && g_prg.down) {
-        g_prg.down = false;
-        if (!g_prg.long_fired) {
-            g_prg.clicks++;
-            g_prg.release_ms = now;
-            last_wake_was_timer_ = false;
-            last_button_ms_ = now;
-        }
-    }
-
-    if (g_prg.down && !g_prg.long_fired && (now - g_prg.down_ms >= LONG_MS)) {
-        g_prg.long_fired = true;
-        g_prg.clicks = 0;
-        last_button_ms_ = now;
-        app.on_button({ButtonId::PRG, ButtonGesture::LONG_PRESS});
-    }
-
-    if (!g_prg.down && g_prg.clicks > 0 && (now - g_prg.release_ms >= DOUBLE_MS)) {
-        ButtonGesture g = (g_prg.clicks >= 4) ? ButtonGesture::QUAD_PRESS
-                        : (g_prg.clicks == 3) ? ButtonGesture::TRIPLE_PRESS
-                        : (g_prg.clicks == 2) ? ButtonGesture::DOUBLE_PRESS
-                        : ButtonGesture::SHORT_PRESS;
-        g_prg.clicks = 0;
-        last_button_ms_ = now;
-        app.on_button({ButtonId::PRG, g});
+        last_button_ms_ = millis();
     }
 }
 
 bool Esp32HeltecPlatform::should_enter_deep_sleep(const AppController& app) const {
     if (power_hint_ == PowerHint::WIFI_PORTAL || g_server_active) return false;
     if (app.needs_render()) return false;
-    if (g_prg.down || g_prg.clicks > 0) return false;
+    portENTER_CRITICAL(&g_btn_mux);
+    const bool btn_busy = (g_btn_q_count > 0) ||
+                          (g_btn_fsm.pending_clicks() > 0) ||
+                          (g_btn_fsm.is_debounced_down() && !g_btn_fsm.is_stuck_low());
+    portEXIT_CRITICAL(&g_btn_mux);
+    if (btn_busy) return false;
     if (power_hint_ == PowerHint::LIGHT_SLEEP) {
         return next_wakeup_sec_ == 0 &&
                (millis() - last_button_ms_) >= PAUSED_DEEP_SLEEP_FALLBACK_MS;
     }
     // Skip idle grace delay on pure RTC timer wakeups so idle/sync ticks sleep immediately
-    if (timer_wakeup_ && !g_prg.ever_pressed_since_wake) return true;
+    if (timer_wakeup_ && !ever_pressed_since_wake_) return true;
     return (millis() - last_button_ms_) >= IDLE_AWAKE_GRACE_MS;
 }
 
 bool Esp32HeltecPlatform::should_enter_light_sleep(const AppController& app) const {
     if (power_hint_ != PowerHint::LIGHT_SLEEP || g_server_active) return false;
     if (app.needs_render()) return false;
-    if (g_prg.down || g_prg.clicks > 0) return false;
+    portENTER_CRITICAL(&g_btn_mux);
+    const bool btn_busy = (g_btn_q_count > 0) ||
+                          (g_btn_fsm.pending_clicks() > 0) ||
+                          (g_btn_fsm.is_debounced_down() && !g_btn_fsm.is_stuck_low());
+    portEXIT_CRITICAL(&g_btn_mux);
+    if (btn_busy) return false;
     if (last_wake_was_timer_) return true;
     return (millis() - last_button_ms_) >= LIGHT_SLEEP_GRACE_MS;
 }
 
 void Esp32HeltecPlatform::enter_light_sleep(AppController&) {
-    g_epd_busy = false;
-    detachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG));
-    if (digitalRead(Pins::BTN_PRG) == LOW) {
-        attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
+    stop_btn_timer();
+
+    const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);
+    portENTER_CRITICAL(&g_btn_mux);
+    const bool stuck_low = g_btn_fsm.is_stuck_low();
+    portEXIT_CRITICAL(&g_btn_mux);
+
+    const bool pin_low_before = (gpio_get_level(btn_gpio) == 0);
+    if (pin_low_before && !stuck_low) {
+        start_btn_timer();
         last_wake_was_timer_ = false;
         last_button_ms_ = millis();
         return;
     }
 
-    const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);
-    gpio_wakeup_enable(btn_gpio, GPIO_INTR_LOW_LEVEL);
-    esp_sleep_enable_gpio_wakeup();
+    // Never arm low-level GPIO wakeup when PRG is fault-latched stuck LOW (prevents wake loop).
+    const bool arm_gpio_wake = !stuck_low;
+    if (arm_gpio_wake) {
+        gpio_wakeup_enable(btn_gpio, GPIO_INTR_LOW_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
+    }
 
     uint32_t sleep_s = (next_wakeup_sec_ > 0) ? next_wakeup_sec_ : 300U;
     esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(sleep_s) * 1000000ULL);
@@ -1143,30 +1306,39 @@ void Esp32HeltecPlatform::enter_light_sleep(AppController&) {
     esp_light_sleep_start();
 
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
-    gpio_wakeup_disable(btn_gpio);
-    attachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG), prg_busy_isr, CHANGE);
+    if (arm_gpio_wake) {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        gpio_wakeup_disable(btn_gpio);
+    }
 
-    uint32_t now = millis();
+    const uint32_t now = millis();
+    const bool pin_low_after = (gpio_get_level(btn_gpio) == 0);
     if (cause == ESP_SLEEP_WAKEUP_GPIO) {
-        last_wake_was_timer_ = false;
-        g_prg.ever_pressed_since_wake = true;
-        last_button_ms_ = now;
-        if (digitalRead(Pins::BTN_PRG) == LOW) {
-            g_prg.raw_down = true;
-            g_prg.down = true;
-            g_prg.last_edge_ms = now;
-            g_prg.down_ms = now;
-            g_prg.long_fired = false;
+        portENTER_CRITICAL(&g_btn_mux);
+        clear_btn_queue_locked();
+        if (pin_low_after) {
+            g_btn_fsm.seed_wake_press(true, now);
+            last_wake_was_timer_ = false;
+            ever_pressed_since_wake_ = true;
+            last_button_ms_ = now;
         } else {
-            g_prg.raw_down = false;
-            g_prg.down = false;
-            g_prg.clicks = 1;
-            g_prg.release_ms = now;
+            // Light Sleep wakes in ~1 ms; reading HIGH immediately indicates a micro-bounce
+            // glitch rather than an intentional human tap, so do NOT synthesize a click.
+            g_btn_fsm.reset(false, now);
+            last_wake_was_timer_ = true;
         }
+        portEXIT_CRITICAL(&g_btn_mux);
     } else {
         last_wake_was_timer_ = true;
+        if (!(stuck_low && pin_low_after)) {
+            portENTER_CRITICAL(&g_btn_mux);
+            clear_btn_queue_locked();
+            g_btn_fsm.reset(pin_low_after, now);
+            portEXIT_CRITICAL(&g_btn_mux);
+        }
     }
+
+    start_btn_timer();
 }
 
 void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
@@ -1192,9 +1364,8 @@ void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
     gpio_hold_en(static_cast<gpio_num_t>(Pins::ADC_CTRL));
     gpio_deep_sleep_hold_en();
 
-    // Stop ISR capture before waiting for PRG release and configuring EXT0 wakeup
-    g_epd_busy = false;
-    detachInterrupt(digitalPinToInterrupt(Pins::BTN_PRG));
+    // Stop 5 ms button timer before waiting for PRG release and configuring sleep wakeup
+    stop_btn_timer();
 
     // Wait briefly for PRG release so deep sleep doesn't glitch mid-press
     uint32_t release_wait_t0 = millis();
@@ -1202,14 +1373,24 @@ void Esp32HeltecPlatform::enter_deep_sleep(const SessionState& st) {
         delay(10);
     }
 
-    // Wake on single PRG button (GPIO 0 LOW) with explicit RTC pull-up
     const gpio_num_t btn_gpio = static_cast<gpio_num_t>(Pins::BTN_PRG);
-    rtc_gpio_pullup_en(btn_gpio);
-    rtc_gpio_pulldown_dis(btn_gpio);
-    esp_sleep_enable_ext0_wakeup(btn_gpio, 0);
+    const bool still_low = (gpio_get_level(btn_gpio) == 0);
+    if (!still_low) {
+        // Wake on single PRG button (GPIO 0 LOW) with explicit RTC pull-up
+        rtc_gpio_pullup_en(btn_gpio);
+        rtc_gpio_pulldown_dis(btn_gpio);
+        esp_sleep_enable_ext0_wakeup(btn_gpio, 0);
+    } else {
+        // Stuck LOW after 2 s wait: skip EXT0 to prevent an infinite deep-sleep wake loop
+        Serial.println("[PWR] PRG still LOW after 2s; skipping EXT0 wake (timer only)");
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+    }
 
     if (next_wakeup_sec_ > 0) {
         esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(next_wakeup_sec_) * 1000000ULL);
+    } else if (still_low) {
+        // Ensure device can recover periodically if a jammed button is later freed
+        esp_sleep_enable_timer_wakeup(900ULL * 1000000ULL);
     } else {
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }

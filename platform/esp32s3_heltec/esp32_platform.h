@@ -31,9 +31,16 @@ public:
     SensorData read_sensors() override;
     bool read_file(const std::string& name, std::string& out_content) override;
     bool write_file(const std::string& name, const std::string& content) override;
+    bool storage_ready() const override { return fs_mounted_; }
     NetworkInfo start_web_portal() override;
     void stop_web_portal() override;
     NetworkInfo get_network_info() override;
+    SyncResult run_sync_detailed(const std::string& wifi_ssid,
+                                 const std::string& wifi_pass,
+                                 const std::string& ical_url,
+                                 const std::string& tasks_sync_url,
+                                 const std::vector<std::string>& completed_sync_ids,
+                                 std::function<void(SyncStage)> progress_cb = nullptr) override;
     bool run_nightly_sync(const std::string& wifi_ssid,
                           const std::string& wifi_pass,
                           const std::string& ical_url,
@@ -44,6 +51,7 @@ public:
     void set_sync_progress_callback(std::function<void(SyncStage)> cb) override {
         sync_progress_cb_ = std::move(cb);
     }
+    void set_button_multi_click_enabled(bool enabled) override;
     void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) override;
 
 private:
@@ -63,6 +71,7 @@ private:
     int epd_fastmode_ = -1; // -1=unset, 0=full(fastmodeOff), 1=partial(fastmodeOn)
     bool timer_wakeup_ = false;
     bool last_wake_was_timer_ = false;
+    bool ever_pressed_since_wake_ = false;
     std::function<void(SyncStage)> sync_progress_cb_;
 };
 

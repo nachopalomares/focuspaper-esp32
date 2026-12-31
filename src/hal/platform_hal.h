@@ -61,6 +61,19 @@ struct NetworkInfo {
     std::string ap_password;
     std::string ip;
     std::string url;
+    std::string portal_pin;
+};
+
+struct SyncResult {
+    bool wifi_ok = false;
+    bool ntp_ok = false;
+    bool ics_ok = false;
+    bool tasks_ok = false;
+    bool ics_requested = false;
+    bool tasks_requested = false;
+    std::string ics_raw;
+    std::string tasks_raw;
+    std::string error_detail;
 };
 
 enum class PowerHint : uint8_t {
@@ -93,6 +106,7 @@ public:
     virtual SensorData read_sensors() = 0;
 
     // File storage (LittleFS on ESP32-S3, ./data/ on Mac)
+    virtual bool storage_ready() const { return true; }
     virtual bool read_file(const std::string& name, std::string& out_content) = 0;
     virtual bool write_file(const std::string& name, const std::string& content) = 0;
 
@@ -110,8 +124,34 @@ public:
                                   const std::vector<std::string>& completed_sync_ids,
                                   std::string& out_tasks_json) = 0;
 
+    // Decoupled per-subsystem sync (defaults to wrapping run_nightly_sync for MockHAL/SimPlatform)
+    virtual SyncResult run_sync_detailed(const std::string& wifi_ssid,
+                                         const std::string& wifi_pass,
+                                         const std::string& ical_url,
+                                         const std::string& tasks_sync_url,
+                                         const std::vector<std::string>& completed_sync_ids,
+                                         std::function<void(SyncStage)> progress_cb = nullptr) {
+        SyncResult res;
+        res.ics_requested = !ical_url.empty();
+        res.tasks_requested = !tasks_sync_url.empty();
+        if (progress_cb) set_sync_progress_callback(progress_cb);
+        bool ok = run_nightly_sync(wifi_ssid, wifi_pass,
+                                   ical_url, res.ics_raw,
+                                   tasks_sync_url, completed_sync_ids,
+                                   res.tasks_raw);
+        if (progress_cb) set_sync_progress_callback(nullptr);
+        res.wifi_ok = ok;
+        res.ntp_ok = ok;
+        res.ics_ok = res.ics_requested ? (ok && !res.ics_raw.empty()) : ok;
+        res.tasks_ok = res.tasks_requested ? (ok && !res.tasks_raw.empty()) : ok;
+        return res;
+    }
+
     // Optional progress callback during manual sync (for on-screen e-Paper animation)
     virtual void set_sync_progress_callback(std::function<void(SyncStage)> cb) { (void)cb; }
+
+    // Enable or disable multi-click buffering (false => 0 ms SHORT_PRESS latency on release)
+    virtual void set_button_multi_click_enabled(bool /*enabled*/) {}
 
     // Power & deep sleep scheduling
     virtual void set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) = 0;

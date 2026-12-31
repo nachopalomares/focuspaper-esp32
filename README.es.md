@@ -20,7 +20,7 @@
 
 ---
 
-**FocusPaper** convierte una placa **Heltec Wireless Paper (ESP32-S3FN8)** en un compañero de escritorio dedicado al estudio sin distracciones ni móvil. Diseñado para controlarse con **un solo botón físico `PRG`**, pantalla e-Paper de `250 × 122` en 1-bit *paper-first* y batería de **1500 mAh** con *deep sleep* de **~20 µA** (meses de autonomía), incluye además un **simulador nativo en C++/SDL2 para macOS**.
+**FocusPaper** convierte una placa **Heltec Wireless Paper (ESP32-S3FN8)** en un compañero de escritorio dedicado al estudio sin distracciones ni móvil. Diseñado alrededor de **un solo botón físico `PRG`** con contrato universal de 2 gestos a prueba de rebotes, pantalla e-Paper de `250 × 122` en 1-bit de alta legibilidad y batería de **1500 mAh** con *deep sleep* de **~20 µA** (meses de autonomía), incluye además un **simulador nativo en C++/SDL2 para macOS**.
 
 ## Capturas de pantalla
 
@@ -28,86 +28,82 @@
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/home.png" alt="Pantalla de Inicio" width="100%" /><br />
-      <sub><b>Inicio sin reloj</b> — Próximo examen, frase inteligente y tarea activa</sub>
+      <sub><b>Inicio orientado a estudiar</b> — Tarea activa en <code>UI_LG</code>, frase en <code>QUOTE_MD</code> gruesa y pie <code>[1x] Menú | [L] Empezar 25m</code></sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/menu.png" alt="Menú de 2 niveles" width="100%" /><br />
-      <sub><b>Menú de 2 niveles</b> — 5 acciones frecuentes + <i>Más opciones</i></sub>
+      <sub><b>Menú de 2 niveles</b> — <code>← Inicio</code> / <code>← Volver</code>, filas de 20 px y bloque selector negro <code>[&gt;]</code></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/focus.png" alt="Enfoque Pomodoro" width="100%" /><br />
-      <sub><b>Enfoque Pomodoro</b> — Dígitos geométricos, progreso y tarea <code>[SUBJ]</code></sub>
+      <sub><b>Enfoque Pomodoro</b> — Dígitos grandes, tarea en <code>UI_LG</code> y dock limpio <code>[1x] Pausar</code></sub>
     </td>
     <td align="center" width="50%">
       <img src="docs/images/posture.png" alt="Aviso de postura y mandíbula" width="100%" /><br />
-      <sub><b>Aviso de postura y mandíbula</b> — Tarjeta <i>paper-first</i> cada 5/10/15 min</sub>
+      <sub><b>Aviso de postura invertido</b> — Tarjeta en <code>UI_LG</code> de alta visibilidad a distancia de escritorio</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/bonsai.png" alt="Bonsái pasivo por temporadas" width="100%" /><br />
-      <sub><b>Bonsái pasivo por temporadas</b> — 5 fases, vitalidad y Pino/Cerezo/Arce</sub>
+      <img src="docs/images/paused.png" alt="Pausa unificada en Pomodoro y Flowtime" width="100%" /><br />
+      <sub><b>Pausa unificada</b> — Pomodoro y Flowtime: <code>[Reanudar]</code>, <code>[Hecha]</code>, <code>[Salir]</code>, con 60 s de gracia sin penalización</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/stats.png" alt="Estadísticas de estudio" width="100%" /><br />
-      <sub><b>Estadísticas</b> — Gráfica de 7 días, meta diaria y estado del Bonsái</sub>
+      <img src="docs/images/stats.png" alt="Estadísticas y Bonsái integrados" width="100%" /><br />
+      <sub><b>Estadísticas + Bonsái integrados</b> — Gráfica 7 días, meta diaria, Bonsái pasivo, corazones <code>9×8</code> y replante confirmado a <code>700 XP</code></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/hibernate.png" alt="Fin de jornada" width="100%" /><br />
-      <sub><b>Fin de jornada</b> — Resumen congelado, <i>Mañana:</i> y deep sleep (~20 µA)</sub>
+      <sub><b>Fin de jornada</b> — Resumen congelado, cuenta atrás sin recortes, <i>Mañana:</i> y deep sleep <code>~20 µA</code></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/web_qr.png" alt="Portal Web Local doble QR" width="100%" /><br />
-      <sub><b>Portal Web Local</b> — Doble QR (Wi-Fi / Portal) para ajustes, CSV y backup</sub>
+      <img src="docs/images/web_qr.png" alt="Portal Web Local con QR y PIN" width="100%" /><br />
+      <sub><b>Portal Web Local</b> — QR optimizado a escala <code>3x</code>, PIN de sesión de 6 caracteres en STA / doble QR en AP</sub>
     </td>
   </tr>
 </table>
 
 ## Características principales
 
-### Enfoque y anti-procrastinación
-- **Inicio minimalista sin reloj:** 3 zonas limpias centradas en tu próximo examen/entrega, tu **tarea activa** (con prefijo `[SUBJ]` opcional y progreso `2/4p`) y **frases inteligentes aleatorias** (frases de *presión* cuando llevas `0` sesiones hoy; frases de *motivación* en cuanto arrancas, sin repetir dos veces seguidas).
-- **Menú de 2 niveles:**
-  - *Principal:* **Pomodoro**, **Warmup 5m**, **Flowtime**, **Tareas**, **Fin de jornada** y **Más opciones**.
-  - *Más opciones:* **Entregas**, **Bonsái**, **Estadísticas**, **Ajustar Pomodoro** y **Portal Web**.
-- **Tres modos de enfoque:**
-  - **Pomodoro configurable en el propio dispositivo** (*Enfoque, Descanso corto, Descanso largo, Ciclos y Perfil*).
-  - **Arranque rápido 5 min** — rompe la pereza con un micro-bloque de 5 min y se extiende al resto del Pomodoro o a Flowtime sin duplicar sesiones.
-  - **Modo Flowtime** — cronómetro libre hacia arriba con cálculo automático de descanso proporcional `1/5`.
-- **Tareas con asignatura y toggle en placa:** etiqueta cada tarea con su asignatura (`[SUBJ]`, hasta 8 caracteres UTF-8) y meta de pomodoros (`0..20`), y márcala hecha/pendiente directamente con **`L`** en *Tareas*.
-- **Avisos de postura y alerta visual de fin de bloque:** tarjeta silenciosa de postura/mandíbula cada `5 / 10 / 15` min, más un **doble flash invertido breve** al completar foco o descanso.
-- **Pantalla anti-abandono (`¿TE RINDES YA?`):** protege tus bloques Pomodoro (y Flowtime ≥ 5 min); `1x` o `2x` vuelven de forma segura a estudiar, y solo **`L`** confirma abandonar (resta vitalidad al Bonsái).
+### Enfoque, menú sin trampas y pausa unificada
+- **Inicio orientado a estudiar (sin reloj):** muestra tu próximo examen/entrega, la **tarea activa** destacada en `UI_LG` (con prefijo `[SUBJ]` opcional y progreso `2/4p`), **frases inteligentes aleatorias** en `QUOTE_MD` gruesa (*presión* cuando llevas `0` sesiones hoy; *motivación* al arrancar, sin repetir seguidas) y pie directo `[1x] Menú | [L] Empezar 25m`. Desde *Inicio* o *Fin de jornada*, **`L`** lanza Pomodoro directamente en 1 gesto.
+- **Menú de 2 niveles sin trampas:**
+  - *Principal (7 filas):* **Warmup 5m**, **Flowtime**, **Tareas** (con `▶ Estudiar` y `← Volver`), **Entregas** (`← Volver`), **Fin de jornada**, **Ajustes y Web >** y **← Inicio**.
+  - *Ajustes y Web (5 filas):* **Perfil: \<Nombre\>** (cambio en línea con `L`), **Sincronizar ahora**, **Estadísticas** (con Bonsái integrado y replante confirmado en 2 pasos a `700 XP`), **Portal Web** (con pantalla previa `CONECTANDO WI-FI...`) y **← Volver**.
+- **Tres modos de enfoque y pausa unificada:**
+  - **Pomodoro** (perfiles seleccionables en línea en *Ajustes y Web* y editables desde el Portal Web), **Warmup 5m** (rompe la inercia y extiende al resto del Pomodoro o a Flowtime sin duplicar sesiones) y **Flowtime** (cronómetro ascendente con descanso proporcional `1/5`).
+  - **Pausa idéntica en Pomodoro y Flowtime:** dock de 3 acciones **`[Reanudar]`**, **`[Hecha]`** (completa la tarea activa y salta a la siguiente pendiente) y **`[Salir]`** (`Desc. Xm` en Flowtime ≥ 5 min), con **60 s de gracia sin penalización** en Pomodoro y **5 min** en Flowtime antes de pedir confirmación anti-abandono (`¿ABANDONAR BLOQUE?`).
+- **Descansos tranquilos y Bonsái pasivo integrado:**
+  - **Descansos sin distracciones:** temporizador grande junto a **consejos tranquilos rotativos en línea** (vista 20-20-20, hombros/mandíbula, agua/espalda, respiración 4-4) y dock claro **`[Saltar] · [Inicio]`**.
+  - **Bonsái 100% pasivo en *Estadísticas*:** crece junto a la gráfica de 7 días y tu meta diaria a través de 5 fases (*Semilla → Brote → Bonsái → Floración → Jardín Zen*) con corazones de vitalidad **`9×8`** (`0..3`). Al alcanzar **`700 XP`**, ofrece un **replante confirmado en 2 pasos** para rotar especie (**Pino → Cerezo → Arce**).
+- **Postura visible a 50 cm y alerta de fin de bloque:** tarjeta de postura/mandíbula **invertida en `UI_LG`** cada `5 / 10 / 15` min para verse de reojo a distancia de escritorio, más **alerta visual de fin de bloque** (inversión parcial rápida + refresco completo nítido).
 
-### Descansos tranquilos y Bonsái pasivo
-- **Bonsái 100% pasivo por temporadas:** crece en silencio con tus sesiones y racha, **sin minijuegos ni distracciones**. Recorre 5 fases (*Semilla → Brote → Bonsái → Floración → Jardín Zen*) con corazones de vitalidad (`0..3`). Al alcanzar **`700 XP`**, pulsa **`L`** en la vista del Bonsái para replantar un nuevo árbol en tu invernadero y rotar especie (**Pino → Cerezo → Arce**).
-- **Descansos con *Pausa Zen*:** cada descanso muestra el temporizador junto a una frase tranquila. Pulsa **`1x`** para abrir la **Pausa Zen** guiada en 3 pasos (**Respiración 4-4-4 → Vista 20-20-20 → Cuello y mandíbula**), o **`L`** para saltar el descanso.
+### Interfaz legible en 2.13", sincronización y energía endurecidos
+- **Tipografía y refresco optimizados para e-Ink (250×122):** nueva fuente **`UI_LG`** (`11 px` / `2.13 mm`, trazos de `2 px`) + **`QUOTE_MD`** gruesa sobre un framebuffer de **3.904 bytes** con soporte UTF-8 para español; filas seleccionables de **20 px** con **bloque negro `[>]` de 10 px**; refresco completo automático al rotar citas (cada 30 min) y cada `8` parciales (`FULL_REFRESH_EVERY_N_PARTIALS = 8`); indicador **`ERROR MEMORIA`** en la barra superior si falla LittleFS (sin formateo silencioso).
+- **Fin de jornada, energía y telemetría de batería:** hibernación manual o automática con resumen congelado, cuenta atrás de entrega sin recortes y **`Mañana: ...`** antes de entrar en ***deep sleep* (~20 µA)**; sesiones activas y menús en **Light Sleep (~1 mA)** con caída a *deep sleep* tras 5 min en pausa. **`BatteryFilter`** persistente en RTC (inmune a caídas transitorias y con recuperación ascendente), umbral USB **`4.30 V`** y dependencia fijada **`heltec-eink-modules@4.6.0`**.
+- **Sync desacoplada y NTP cada 24 h:** Apple Calendar (`.ics` / `webcal://`, tope UTF-8 seguro de **120 B** por título para LittleFS, filtro por palabras clave, expansión `RRULE:FREQ=WEEKLY` y conversión UTC → CET/CEST) y Google Tasks (puente `docs/google_tasks_apps_script.js` con hasta **30 tareas**, **`doGet`/`doPost`** y preservación de tareas completadas y pomodoros) se ejecutan **completamente desacoplados con liberación intermedia de TLS**, junto con **resincronización NTP periódica cada 24 h** en RTC y auto-sync diurno (`08:00–22:59`).
 
-### Interfaz *paper-first* para e-Ink y ultrabajo consumo
-- **Diseño nativo 1-bit *paper-first*:** selección con **fondo blanco, doble borde y barra lateral negra de 4 px** más texto `UI_BOLD` negro (mínimo *ghosting* y cero *ink bleed*). Todo texto blanco sobre negro usa `UI_BOLD` en un framebuffer de **3.904 bytes** con fuentes proporcionales UTF-8 para español.
-- **Modo *Fin de jornada* (hibernación real) y racha flexible:** manual o automático tras el tiempo de inactividad (persistido en RTC durante *deep sleep*); muestra un resumen congelado con tu Bonsái, próxima entrega y la línea **`Mañana: ...`** (primera tarea pendiente) antes de entrar en ***deep sleep* indefinido (~20 µA)**. Incluye margen de días libres (`0 / 1 / 2`).
-- **Sincronización con Apple Calendar (`.ics` / `webcal://`) y Google Tasks bidireccional:** descarga eventos y tareas en streaming sobre **TLS verificado (`esp_crt_bundle_attach`)** con **filtro por palabras clave** (`ical_filter_keywords`), expansión **`RRULE:FREQ=WEEKLY`** (`INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`), conversión UTC → CET/CEST, **auto-sync diurno** configurable (`08:00–22:59`) y Google Tasks mediante un puente gratuito en Google Apps Script (`docs/google_tasks_apps_script.js`) que mapea listas/prefijos `[SUBJ]` y marca como completadas en Google las tareas que tachas en la placa.
-- **Light Sleep instantáneo y OTA desde el navegador:** las sesiones activas y menús usan **Light Sleep (~1 mA)** para respuesta instantánea del botón `PRG` (con caída a deep sleep tras 5 min en pausa), mientras `IDLE`/`HIBERNATE` siguen en ***deep sleep* (~20 µA)**. Además puedes actualizar el firmware por Wi-Fi desde el Portal Web (`POST /api/ota`, conservando LittleFS).
-
-### Portal Web Local y seguridad
-- **AP `FocusPaper-Setup` protegido:** genera una **clave WPA2 aleatoria** visible en pantalla, **portal cautivo DNS** y **doble QR** (pulsa **`1x`** para alternar entre **QR Wi-Fi** y **QR Portal**).
-- **API HTTP offline endurecida:** secretos redactados en `GET /api/state` (`wifi_password_set`, `ical_url` enmascarada), protección CSRF (`X-FocusPaper: 1` o verificación JSON mismo origen), cabeceras de seguridad (`CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`), validación estricta de longitudes/rangos/JSON y límite de tamaño (`413`).
-- **Resumen por asignatura, CSV y backup JSON:** gestiona perfiles, tareas (`[SUBJ]` y meta), entregas, frases y filtro `.ics`; consulta la **tabla resumen por asignatura**; exporta **CSV con BOM UTF-8** (con neutralización de fórmulas CWE-1236) y exporta/restaura **backups JSON validados** (`POST /api/backup` sin sobrescribir claves si se omiten).
+### Portal Web Local móvil y seguridad
+- **PIN de sesión en STA y AP protegido:** en modo **STA** muestra un **PIN aleatorio de 6 caracteres** en pantalla que protege `/api/*` y `/api/ota` con validación en tiempo constante, con cierre diferido del portal tras enviar HTTP 200; en modo **AP** (`FocusPaper-Setup`) genera clave WPA2 aleatoria con portal cautivo DNS y **doble QR** (`Wi-Fi ↔ Portal`, escala **`3x`** con zona de silencio ISO; en STA alterna `IP ↔ .local`). Mantiene protección CSRF (`X-FocusPaper: 1` o JSON mismo origen), secretos redactados, cabeceras de seguridad (`CSP`, `nosniff`, `DENY`, `no-store`) y límite de payload (`413`).
+- **Pensado para móvil y trabajo offline:** protección **`isDirty`** en `visibilitychange`, **keepalive automático cada 45 s**, **auto-guardado** antes de lanzar sesiones, botón **`Cerrar Portal`**, edición *inline* + reordenado **`↑`/`↓`** + **`Fijar activa`** en tareas, fechas **`DD/MM/YYYY`**, gráfica completa de **7 días** con resumen por asignatura, exportación CSV (BOM UTF-8 con neutralización de fórmulas) y backup/restauración JSON, **desglose por subsistema en Sync** (`NTP / Calendario / Tasks`), actualización **OTA** desde el navegador (`POST /api/ota`) y pestaña **`Dispositivo`** organizada en **3 tarjetas** con **guía rápida offline integrada**.
 
 ---
 
 ## Controles de 1 solo botón (`PRG` · GPIO 0)
 
+Contrato universal de **2 gestos** pensado para botones físicos táctiles exigentes:
+
 | Gesto | Acción |
 | :---: | :--- |
-| **`1x`** *(un pulso)* | Navegar / cambiar valor · Pausar / Reanudar (*Foco/Flowtime*) · Abrir **Pausa Zen** (*Descanso*) · Alternar **QR Wi-Fi ↔ Portal** (*Portal Web AP*) · Volver seguro (*Anti-abandono*) |
-| **`L`** *(pulso largo · 0.75 s)* | Entrar / confirmar / empezar · **Marcar tarea hecha** (*Tareas*) · Saltar descanso (*Descanso*) · Confirmar abandono (*Anti-abandono*) · Replantar Bonsái con `700 XP` (*Bonsái*) |
-| **`2x`** *(doble clic)* | **Volver / salir** (*Más opciones → Principal → Inicio*) · Anti-abandono (*Foco / Flowtime ≥ 5 m*) · Volver seguro (*Anti-abandono*) |
-| **`3x`** *(triple clic)* | Sincronizar **Apple Calendar (`.ics`) y Google Tasks** con animación de progreso desde *Inicio*, *Tareas*, *Entregas* o *Fin de jornada* |
-| **`4x`** *(cuádruple clic)* | Abrir **Portal Web Local (Wi-Fi)** directamente desde *Menú* |
+| **`1x`** *(un pulso · respuesta instantánea `0 ms` fuera de listas)* | Mover / Siguiente / Pausar · Alternar QR (`Wi-Fi ↔ Portal` en AP · `IP ↔ .local` en STA) · Volver seguro (*Anti-abandono*) |
+| **`L`** *(pulso largo · `0.85 s`)* | Confirmar / Abrir / Empezar · Cambiar perfil en línea (*Ajustes y Web*) · Marcar tarea hecha/pendiente (*Tareas*) · Cerrar Portal Web (`WEB_CONFIG`) · Confirmar abandono o replante de Bonsái |
+| **`2x`** *(doble clic opcional · `370 ms`, solo en listas/menús)* | Atajo rápido para volver atrás — **nunca obligatorio**, porque todos los menús y listas incluyen `← Volver` / `← Inicio` |
+
+> **Arquitectura tolerante a rebotes (`src/core/button_fsm.h`):** FSM unificada en **`esp_timer` de `5 ms`** (compartida 1:1 con el simulador) con *debounce* asimétrico (**`45 ms`** al pulsar / **`70 ms`** al soltar para puentear micro-cortes), enfriamiento de **`250 ms`** tras pulso largo, cualificación de rebotes al despertar y protección de **`10 s`** contra botón atascado.
 
 ---
 
@@ -123,7 +119,7 @@ make test-asan  # Ejecuta los tests con AddressSanitizer + UndefinedBehaviorSani
 
 | Atajo | Acción |
 | :---: | :--- |
-| **`Espacio`** / clic en **`PRG`** | Botón físico (`1x`, `2x`, `3x`, mantener `0.75 s`) + tarjetas clicables |
+| **`Espacio`** / clic en **`PRG`** | Botón físico (`1x`, `2x` opcional en listas, mantener `0.85 s`) + tarjetas clicables |
 | **`W`** | Abrir/cerrar Portal Web Local (`http://localhost:8080`) |
 | **`N`** | Probar sincronización NTP + Apple Calendar (`.ics`) |
 | **`1` / `5` / `D` / `0`** | Adelantar reloj `+1 min` / `+5 min` / `+1 día` / volver a fecha real |
@@ -142,15 +138,15 @@ pio run -e heltec_wp_v12 -t upload
 pio run -e heltec_wp_v12 -t uploadfs
 ```
 
-> **Importante:** Al usar **`LittleFS.begin(false)`** (evita formateos silenciosos ante fallos transitorios) y escritura atómica (`.tmp` + `flush` + `rename`), ejecutar **`pio run -e heltec_wp_v12 -t uploadfs` es obligatorio en el primer flasheo**. Para placas revisión V1.1, usa `-e heltec_wp_v11`.
+> **Importante:** Al usar **`LittleFS.begin(false)`** (evita formateos silenciosos y muestra `ERROR MEMORIA` si falla el montaje) con escritura atómica (`.tmp` + `flush` + `rename`), ejecutar **`pio run -e heltec_wp_v12 -t uploadfs` es obligatorio en el primer flasheo**. Para placas revisión V1.1, usa `-e heltec_wp_v11`. La librería de pantalla está fijada en `heltec-eink-modules@4.6.0`.
 
 ### Pinout de hardware (`src/config_pins.h`)
 
 | Subsistema | Pines | Notas |
 | :--- | :--- | :--- |
-| **e-Paper 2.13" (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (activo en LOW), `gpio_hold` en *deep sleep* |
-| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0`, debounce de 25 ms + buffer ISR |
-| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído con Wi-Fi apagado + filtro monótono en RTC (`ARDUINO_USB_CDC_ON_BOOT=0` libera GPIO19/20; logs por UART0 CP2102) |
+| **e-Paper 2.13" (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (activo en LOW), `gpio_hold` en *deep sleep*, `heltec-eink-modules@4.6.0` |
+| **Botón único** | `PRG=0` | Activo en LOW, wakeup `EXT0`, FSM en `esp_timer` de `5 ms` + *debounce* asimétrico `45/70 ms` |
+| **Batería** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` activo en LOW; leído con Wi-Fi apagado + `BatteryFilter` en RTC (umbral USB `4.30 V`; `ARDUINO_USB_CDC_ON_BOOT=0` libera GPIO19/20; logs por UART0 CP2102) |
 
 ---
 
@@ -158,14 +154,14 @@ pio run -e heltec_wp_v12 -t uploadfs
 
 ```text
 ├── src/
-│   ├── core/        # Máquina de estados, Pomodoro/Flowtime/Bonsái, LittleFS, JSON y parser .ics
-│   ├── ui/          # Framebuffer 1-bit (3.904 B), render paper-first, fuentes e-Ink, pixel art, QR
-│   ├── web/         # API HTTP JSON endurecida y Portal Web offline embebido
+│   ├── core/        # Máquina de estados, button_fsm.h, battery_filter.h, Pomodoro/Flowtime/Bonsái, LittleFS, JSON y .ics
+│   ├── ui/          # Framebuffer 1-bit (3.904 B), fuentes UI_LG / QUOTE_MD, render e-Ink, pixel art 9×8, QR
+│   ├── web/         # API HTTP JSON con PIN/CSRF y Portal Web móvil offline embebido
 │   └── hal/         # Interfaz de abstracción de plataforma (IPlatformHAL)
 ├── platform/
-│   ├── esp32s3_heltec/  # Driver Heltec Wireless Paper, deep sleep, AP cautivo y TLS verificado
+│   ├── esp32s3_heltec/  # Driver Heltec Wireless Paper, deep/light sleep, esp_timer 5 ms, AP cautivo y TLS verificado
 │   └── native_sim/      # Simulador nativo macOS SDL2 + servidor HTTP local endurecido
 ├── data/            # Configuración por defecto, tareas, entregas y frases (LittleFS)
-├── docs/            # Puente Google Apps Script y capturas de la interfaz e-Paper
+├── docs/            # Puente Google Apps Script (doGet/doPost) y capturas de la interfaz e-Paper
 └── tests/           # Suite de tests unitarios (make test / make test-asan)
 ```

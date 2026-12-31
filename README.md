@@ -20,94 +20,90 @@
 
 ---
 
-**FocusPaper** turns a **Heltec Wireless Paper (ESP32-S3FN8)** into a dedicated, phone-free study desk companion. Designed around a **single physical `PRG` button**, a crisp `250 × 122` 1-bit *paper-first* e-Paper display, and a **1500 mAh** battery with **~20 µA** deep sleep, it runs for months on a single charge — and ships with a **native C++/SDL2 simulator for macOS**.
+**FocusPaper** turns a **Heltec Wireless Paper (ESP32-S3FN8)** into a dedicated, phone-free study desk companion. Designed around a **single physical `PRG` button** with a bounce-proof universal 2-gesture contract, a crisp high-legibility `250 × 122` 1-bit e-Paper display, and a **1500 mAh** battery with **~20 µA** deep sleep, it runs for months on a single charge — and ships with a **native C++/SDL2 simulator for macOS**.
 
 ## Screenshots
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/home.png" alt="Home Screen" width="100%" /><br />
-      <sub><b>Clock-Free Home</b> — Exam countdown, adaptive quote &amp; active task</sub>
+      <img src="docs/images/home.png" alt="Study-First Home Screen" width="100%" /><br />
+      <sub><b>Study-First Home</b> — Active task in <code>UI_LG</code>, bold <code>QUOTE_MD</code> quote &amp; <code>[1x] Menú | [L] Empezar 25m</code> footer</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/menu.png" alt="Two-Level Launcher Menu" width="100%" /><br />
-      <sub><b>2-Level Menu</b> — 5 frequent modes + <i>More options</i></sub>
+      <img src="docs/images/menu.png" alt="Two-Level Menu" width="100%" /><br />
+      <sub><b>2-Level Menu</b> — <code>← Inicio</code> / <code>← Volver</code>, 20 px rows &amp; solid black <code>[&gt;]</code> selector block</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/focus.png" alt="Pomodoro Focus" width="100%" /><br />
-      <sub><b>Pomodoro Focus</b> — Geometric digits, progress bar &amp; <code>[SUBJ]</code> task</sub>
+      <sub><b>Pomodoro Focus</b> — Large digits, <code>UI_LG</code> active task &amp; clean <code>[1x] Pausar</code> dock</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/posture.png" alt="Posture & Jaw Alert" width="100%" /><br />
-      <sub><b>Posture &amp; Jaw Check</b> — Paper-first alert every 5/10/15 min</sub>
+      <img src="docs/images/posture.png" alt="Inverted Posture Alert" width="100%" /><br />
+      <sub><b>Inverted Posture Alert</b> — High-visibility <code>UI_LG</code> card readable at desk distance</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/images/bonsai.png" alt="Passive Seasonal Bonsai" width="100%" /><br />
-      <sub><b>Passive Seasonal Bonsai</b> — 5 stages, vitality &amp; Pine/Cherry/Maple species</sub>
+      <img src="docs/images/paused.png" alt="Unified Pause Screen" width="100%" /><br />
+      <sub><b>Unified Pause</b> — Pomodoro &amp; Flowtime: <code>[Reanudar]</code>, <code>[Hecha]</code>, <code>[Salir]</code>, with 60 s penalty-free grace</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/stats.png" alt="7-Day Study Statistics" width="100%" /><br />
-      <sub><b>Study Statistics</b> — 7-day chart, daily goal &amp; Bonsai status</sub>
+      <img src="docs/images/stats.png" alt="Integrated Stats and Bonsai" width="100%" /><br />
+      <sub><b>Stats + Integrated Bonsai</b> — 7-day chart, daily goal, passive Bonsai, <code>9×8</code> hearts &amp; confirmed replant at <code>700 XP</code></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="docs/images/hibernate.png" alt="End-of-Day Hibernate" width="100%" /><br />
-      <sub><b>End-of-Day Hibernate</b> — Frozen summary, <i>Tomorrow</i> task &amp; ~20 µA sleep</sub>
+      <sub><b>End-of-Day Hibernate</b> — Frozen summary, unclipped countdown, <i>Mañana:</i> &amp; <code>~20 µA</code> deep sleep</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/images/web_qr.png" alt="Local Web Portal Dual QR" width="100%" /><br />
-      <sub><b>Offline Web Portal</b> — Dual QR (Wi-Fi / Portal) for config, CSV &amp; backup</sub>
+      <img src="docs/images/web_qr.png" alt="Local Web Portal with QR and PIN" width="100%" /><br />
+      <sub><b>Local Web Portal</b> — Optimized <code>3x</code>-scale QR, 6-char session PIN in STA mode / dual QR in AP mode</sub>
     </td>
   </tr>
 </table>
 
 ## Key Features
 
-### Focus & Anti-Procrastination
-- **Clock-free minimalist Home:** 3 clean zones showing your nearest exam/deadline, active task (with optional `[SUBJ]` prefix and `2/4p` progress), and **adaptive random quotes** (*tough reality-check* quotes at `0` sessions today; *motivational* quotes once you start — never repeating back-to-back).
-- **2-level launcher menu:**
-  - *Primary:* **Pomodoro**, **Warmup 5m**, **Flowtime**, **Tasks**, **End of Day**, and **More options**.
-  - *More options:* **Deadlines**, **Bonsai**, **Stats**, **Edit Pomodoro**, and **Web Portal**.
-- **Three focus modes:**
-  - **On-device configurable Pomodoro** (*Focus, Short Break, Long Break, Cycles, Profile*).
-  - **5-Minute Quick Start** — breaks inertia with a 5-minute micro-block, then seamlessly extends into the remaining Pomodoro or Flowtime without double-counting sessions.
-  - **Flowtime Mode** — open count-up timer that automatically calculates a proportional `1/5` break.
-- **Tasks with subjects & on-device toggle:** tag tasks with a short subject code (`[SUBJ]`, up to 8 UTF-8 chars) and Pomodoro goal (`0..20`), and mark them done/undone directly on the board (`L` in *Tasks*).
-- **Silent posture & end-of-block visual alerts:** crisp paper-first posture/jaw reminder every `5 / 10 / 15` min, plus a brief **double invert flash** when focus or break blocks finish.
-- **Anti-abandon friction screen:** protects Pomodoro sessions (and Flowtime ≥ 5 min); `1x` or `2x` safely returns to studying, and only `L` confirms abandoning (costs Bonsai vitality).
+### Study-First Focus, Trap-Free Menu & Unified Pause
+- **Study-first clock-free Home:** displays your nearest exam/deadline, the **active task** prominently in `UI_LG` (with optional `[SUBJ]` prefix and `2/4p` progress), **adaptive random quotes** in bold `QUOTE_MD` (*tough reality-check* quotes at `0` sessions today; *motivational* quotes once you start — never repeating back-to-back), and a direct `[1x] Menú | [L] Empezar 25m` action strip. From *Home* or *End of Day*, **`L`** starts Pomodoro directly in 1 gesture.
+- **Trap-free 2-level menu:**
+  - *Primary (7 rows):* **Warmup 5m**, **Flowtime**, **Tasks** (`Tareas`, with `▶ Estudiar` and `← Volver`), **Deadlines** (`Entregas`, with `← Volver`), **End of Day** (`Fin de jornada`), **Settings & Web >** (`Ajustes y Web >`), and **← Home** (`← Inicio`).
+  - *Settings & Web (5 rows):* **Profile: \<Name\>** (inline cycle with `L`), **Sync Now** (`Sincronizar ahora`), **Stats** (`Estadísticas`, with integrated Bonsai and 2-step confirmed replant at `700 XP`), **Web Portal** (`Portal Web`, with a pre-connect `CONECTANDO WI-FI...` screen), and **← Back** (`← Volver`).
+- **Three focus modes & unified pause:**
+  - **Pomodoro** (profiles switchable inline in *Settings & Web* and customizable in the Web Portal), **Warmup 5m** (breaks inertia and extends into the remaining Pomodoro or Flowtime without double-counting sessions), and **Flowtime** (open count-up timer with proportional `1/5` break calculation).
+  - **Identical pause dock in Pomodoro & Flowtime:** 3-option dock with **`[Reanudar]`** (Resume), **`[Hecha]`** (marks active task done and advances to the next pending task), and **`[Salir]`** (Exit, or `Desc. Xm` in Flowtime ≥ 5 min), with a **60 s penalty-free grace window** in Pomodoro and **5 min** in Flowtime before triggering the anti-abandon prompt (`¿ABANDONAR BLOQUE?`).
+- **Calm breaks & passive Bonsai integrated in Stats:**
+  - **Distraction-free breaks:** large countdown paired with **inline rotating calm tips** (20-20-20 vision, shoulders/jaw, water/back, 4-4 breathing) and a clean **`[Saltar] · [Inicio]`** dock.
+  - **100% passive Bonsai in *Stats*:** sits alongside the 7-day bar chart and daily goal across 5 stages (*Seed → Sprout → Bonsai → Blossom → Zen Garden*) with **`9×8`** vitality hearts (`0..3`). At **`700 XP`**, a **2-step confirmed replant** rotates species (**Pine → Cherry → Maple**).
+- **Desk-distance posture & end-of-block alerts:** high-contrast **inverted `UI_LG` posture/jaw card** every `5 / 10 / 15` min legible at 50 cm, plus a **partial + full refresh end-of-block flash** alert.
 
-### Calm Breaks & Passive Bonsai
-- **Passive seasonal Bonsai:** grows quietly in the background from your completed sessions and streak — **zero mini-games or distractions**. Progresses through 5 stages (*Seed → Sprout → Bonsai → Blossom → Zen Garden*) with vitality hearts (`0..3`). At **`700 XP`**, press **`L`** in the Bonsai view to plant a new tree in your greenhouse and rotate species (**Pine → Cherry → Maple**).
-- **Calm breaks with Zen Break (`Pausa Zen`):** breaks pair the countdown with a calm quote. Press **`1x`** to walk through a 3-step recovery card (**4-4-4 Breathing → 20-20-20 Vision → Neck & Jaw**), or **`L`** to skip straight to the next focus block.
+### High-Legibility 2.13" e-Ink, Hardened Sync & Power
+- **Typography & refresh tuned for 2.13" (250×122):** new **`UI_LG`** font (`11 px` / `2.13 mm` cap height, `2 px` stems) + bold **`QUOTE_MD`** on a **3,904-byte** framebuffer with Spanish/Latin UTF-8 support; **20 px** selectable rows with a **10 px solid black `[>]` block**; automatic full refresh on quote rotation (every 30 min) and every `8` partial updates (`FULL_REFRESH_EVERY_N_PARTIALS = 8`); **`ERROR MEMORIA`** top-bar warning if LittleFS mount fails (never silently formats).
+- **End-of-Day Hibernate, sleep & battery telemetry:** manual or auto-idle hibernate with frozen summary, unclipped deadline countdown, and **`Mañana: ...`** before entering **~20 µA deep sleep**; active sessions and menus use **Light Sleep (~1 mA)** with deep-sleep fallback after 5 min paused. Persistent RTC **`BatteryFilter`** (sag-immune with controlled upward recovery), **`4.30 V`** USB threshold, and pinned **`heltec-eink-modules@4.6.0`**.
+- **Decoupled sync & 24 h NTP drift correction:** Apple Calendar (`.ics` / `webcal://`, LittleFS-safe **120 B UTF-8** title cap, keyword filtering, `RRULE:FREQ=WEEKLY` expansion, UTC → CET/CEST conversion) and Google Tasks (`docs/google_tasks_apps_script.js` bridge supporting up to **30 tasks**, **`doGet`/`doPost`**, and preservation of completed tasks and pomodoros) run **completely decoupled with intermediate TLS cleanup**, plus **periodic 24 h NTP resync** in RTC and configurable daytime auto-sync (`08:00–22:59`).
 
-### Paper-First e-Ink Design & Power
-- **Native 1-bit *paper-first* UI:** selections use a white background, **double border + 4 px left bar**, and crisp black `UI_BOLD` text (minimizing ghosting and eliminating white-on-black ink bleed). All inverted labels enforce `UI_BOLD` over a **3,904-byte** framebuffer with proportional Spanish/Latin UTF-8 bitmap fonts.
-- **End-of-Day Hibernate (`Fin de jornada`) & Flexible Streak:** triggers manually or after idle timeout (persisted across deep sleep in RTC RAM), displaying a frozen Bonsai summary, next exam/deadline, and **`Tomorrow:`** first pending task before entering **indefinite deep sleep (~20 µA)**. Includes configurable grace days (`0 / 1 / 2`).
-- **Apple Calendar (`.ics` / `webcal://`) & bidirectional Google Tasks sync:** streams upcoming events and tasks over **verified TLS (`esp_crt_bundle_attach`)** with **keyword filtering** (`ical_filter_keywords`), **`RRULE:FREQ=WEEKLY`** expansion (`INTERVAL`, `BYDAY`, `UNTIL`, `COUNT`), UTC → CET/CEST conversion, configurable **daytime auto-sync** (`08:00–22:59`), and Google Tasks bridged via a free Google Apps Script (`docs/google_tasks_apps_script.js`) that maps list names or `[SUBJ]` prefixes and marks tasks completed back in Google when checked off on the board.
-- **Instant-response Light Sleep & Browser Web OTA:** active Pomodoro/Flowtime sessions and menus use **Light Sleep (~1 mA)** for zero-lag `PRG` button response (falling back to deep sleep after 5 min idle on paused screens), while `IDLE`/`HIBERNATE` remain in **~20 µA deep sleep**. Update firmware wirelessly from the Local Web Portal (`POST /api/ota`, preserving LittleFS).
-
-### Local Web Portal & Security
-- **Secured AP provisioning (`FocusPaper-Setup`):** generates a random **WPA2 password** shown on-screen with a **captive DNS portal** and **dual QR codes** (press **`1x`** to toggle between **Wi-Fi QR** and **Portal QR**).
-- **Hardened offline HTTP API:** redacted secrets in `GET /api/state` (`wifi_password_set`, masked `ical_url`), CSRF protection (`X-FocusPaper: 1` or same-origin JSON check), security headers (`CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`), strict length/range/JSON validation, and payload size limits (`413`).
-- **Subject analytics, CSV & JSON backup/restore:** manage profiles, tasks (with subject & target), deadlines, quotes, and `.ics` keyword filters; inspect the **subject summary table**; export **UTF-8 BOM CSV** (with formula-injection neutralization); and export/restore validated **JSON backups** (`POST /api/backup`, preserving secrets when omitted).
+### Mobile-Ready Local Web Portal & Security
+- **Session PIN in STA & secured AP:** in **STA** mode, displays a **random 6-character session PIN** on-screen protecting `/api/*` and `/api/ota` with constant-time validation, plus deferred portal shutdown after HTTP 200; in **AP** mode (`FocusPaper-Setup`), generates a random WPA2 password with captive DNS portal and **dual QR** (`Wi-Fi ↔ Portal`, **`3x`**-scale V2 QR with ISO quiet zone; STA toggles `IP ↔ .local`). Enforces CSRF protection (`X-FocusPaper: 1` or same-origin JSON), redacted secrets, security headers (`CSP`, `nosniff`, `DENY`, `no-store`), and payload limits (`413`).
+- **Mobile-first offline workflow:** **`isDirty`** guard on `visibilitychange` (won't overwrite edits when switching apps), automatic **45 s keepalive**, **auto-save** before launching sessions, **`Cerrar Portal`** button, inline task editing + **`↑`/`↓`** reordering + **`Fijar activa`** (pin active task), **`DD/MM/YYYY`** dates, full **7-day chart** + subject summary + UTF-8 BOM CSV (formula-safe) + validated JSON backup/restore, **per-subsystem Sync breakdown** (`NTP / Calendar / Tasks`), browser **OTA** (`POST /api/ota`), and a **3-card `Dispositivo` tab** with an **integrated offline quick-setup guide**.
 
 ---
 
 ## Single-Button Controls (`PRG` · GPIO 0)
 
+Universal **2-gesture contract** engineered to stay reliable even on flaky tactile switches:
+
 | Gesture | Action |
 | :---: | :--- |
-| **`1x`** *(short press)* | Navigate / scroll / cycle value · Pause / Resume (*Focus/Flowtime*) · Open **Zen Break** (*Break*) · Toggle **Wi-Fi ↔ Portal QR** (*AP Web Portal*) · Safe return (*Confirm Abandon*) |
-| **`L`** *(long press · 0.75 s)* | Enter / confirm / start · **Toggle task done** (*Tasks*) · Skip break (*Break*) · Confirm abandon (*Confirm Abandon*) · Replant Bonsai at `700 XP` (*Bonsai*) |
-| **`2x`** *(double click)* | **Back / exit** (*More → Primary → Home*) · Anti-abandon prompt (*Focus / Flowtime ≥ 5 m*) · Safe return (*Confirm Abandon*) |
-| **`3x`** *(triple click)* | Sync **Apple Calendar (`.ics`) & Google Tasks** with animated progress from *Home*, *Tasks*, *Deadlines*, or *End of Day* |
-| **`4x`** *(quad click)* | Open **Local Web Portal (Wi-Fi)** directly from *Menu* |
+| **`1x`** *(short press · instant `0 ms` response outside lists)* | Move / Next / Pause · Toggle QR (`Wi-Fi ↔ Portal` in AP · `IP ↔ .local` in STA) · Safe return (*Anti-abandon*) |
+| **`L`** *(long press · `0.85 s`)* | Confirm / Open / Start · Cycle profile inline (*Settings & Web*) · Toggle task done/pending (*Tasks*) · Close Web Portal (`WEB_CONFIG`) · Confirm abandon or Bonsai replant |
+| **`2x`** *(optional double click · `370 ms`, lists/menus only)* | Quick back shortcut — **never mandatory**, because every menu and list includes `← Volver` / `← Inicio` |
+
+> **Hardware-tolerant button architecture (`src/core/button_fsm.h`):** unified **`5 ms` `esp_timer` FSM** (shared 1:1 with the simulator) featuring asymmetric debounce (**`45 ms`** press / **`70 ms`** release to bridge micro-dropouts), **`250 ms`** post-long cooldown, wake-bounce qualification, and **`10 s`** stuck-button protection.
 
 ---
 
@@ -123,7 +119,7 @@ make test-asan  # Run tests with AddressSanitizer + UndefinedBehaviorSanitizer
 
 | Shortcut | Action |
 | :---: | :--- |
-| **`Space`** / click **`PRG`** | Physical button (`1x`, `2x`, `3x`, hold `0.75 s`) + clickable gesture cards |
+| **`Space`** / click **`PRG`** | Physical button (`1x`, optional `2x` in lists, hold `0.85 s`) + clickable gesture cards |
 | **`W`** | Toggle Local Web Portal (`http://localhost:8080`) |
 | **`N`** | Trigger NTP + Apple Calendar (`.ics`) sync |
 | **`1` / `5` / `D` / `0`** | Fast-forward simulated clock `+1 min` / `+5 min` / `+1 day` / reset |
@@ -142,15 +138,15 @@ pio run -e heltec_wp_v12 -t upload
 pio run -e heltec_wp_v12 -t uploadfs
 ```
 
-> **Important:** Because LittleFS uses **`LittleFS.begin(false)`** (to prevent silent formatting on transient glitches) and atomic writes (`.tmp` + `flush` + `rename`), running **`pio run -e heltec_wp_v12 -t uploadfs` is mandatory on the first flash**. For hardware revision V1.1 boards, use `-e heltec_wp_v11`.
+> **Important:** Because LittleFS uses **`LittleFS.begin(false)`** (preventing silent formats and showing `ERROR MEMORIA` on mount failure) with atomic writes (`.tmp` + `flush` + `rename`), running **`pio run -e heltec_wp_v12 -t uploadfs` is mandatory on the first flash**. For hardware revision V1.1 boards, use `-e heltec_wp_v11`. The display dependency is pinned to `heltec-eink-modules@4.6.0`.
 
 ### Hardware Pinout (`src/config_pins.h`)
 
 | Subsystem | Pins | Notes |
 | :--- | :--- | :--- |
-| **2.13" e-Paper (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (active LOW), GPIO hold in deep sleep |
-| **User Button** | `PRG=0` | Active LOW, `EXT0` deep-sleep wakeup, 25 ms debounce + ISR tap buffer |
-| **Battery Sense** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` active LOW; sampled with Wi-Fi OFF + monotonic RTC filter (`ARDUINO_USB_CDC_ON_BOOT=0` frees GPIO19/20; serial logs run over UART0 CP2102) |
+| **2.13" e-Paper (SPI)** | `MOSI=2`, `SCK=3`, `CS=4`, `DC=5`, `RST=6`, `BUSY=7` | `Vext=45` (active LOW), GPIO hold in deep sleep, `heltec-eink-modules@4.6.0` |
+| **User Button** | `PRG=0` | Active LOW, `EXT0` deep-sleep wakeup, `5 ms` `esp_timer` FSM + `45/70 ms` asymmetric debounce |
+| **Battery Sense** | `ADC_CTRL=19`, `BAT_ADC=20` | `ADC_CTRL` active LOW; sampled with Wi-Fi OFF + RTC `BatteryFilter` (`4.30 V` USB threshold; `ARDUINO_USB_CDC_ON_BOOT=0` frees GPIO19/20; serial logs run over UART0 CP2102) |
 
 ---
 
@@ -158,14 +154,14 @@ pio run -e heltec_wp_v12 -t uploadfs
 
 ```text
 ├── src/
-│   ├── core/        # State machine, Pomodoro/Flowtime/Bonsai, LittleFS storage, JSON & .ics parser
-│   ├── ui/          # 1-bit framebuffer (3,904 B), paper-first renderer, e-Ink fonts, pixel art, QR
-│   ├── web/         # Hardened HTTP JSON API & embedded offline Web Portal UI
+│   ├── core/        # State machine, button_fsm.h, battery_filter.h, Pomodoro/Flowtime/Bonsai, LittleFS, JSON & .ics
+│   ├── ui/          # 1-bit framebuffer (3,904 B), UI_LG / QUOTE_MD fonts, e-Ink renderer, 9×8 pixel art, QR
+│   ├── web/         # PIN/CSRF-protected HTTP JSON API & embedded mobile-ready offline Web Portal
 │   └── hal/         # Platform abstraction interface (IPlatformHAL)
 ├── platform/
-│   ├── esp32s3_heltec/  # Heltec Wireless Paper driver, deep sleep, captive AP & verified TLS
+│   ├── esp32s3_heltec/  # Heltec Wireless Paper driver, deep/light sleep, 5 ms esp_timer, captive AP & verified TLS
 │   └── native_sim/      # macOS SDL2 simulator + hardened local HTTP server
 ├── data/            # Default LittleFS JSON configs, tasks, deadlines & quotes
-├── docs/            # Google Apps Script bridge & e-Paper UI screenshots
+├── docs/            # Google Apps Script bridge (doGet/doPost) & e-Paper UI screenshots
 └── tests/           # Unit test suite (make test / make test-asan)
 ```

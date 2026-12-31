@@ -75,8 +75,8 @@ static void render_and_flush() {
         static std::array<uint8_t, DisplaySpec::BUFFER_BYTES> inv{};
         const uint8_t* src = g_canvas.data();
         for (size_t i = 0; i < DisplaySpec::BUFFER_BYTES; ++i) inv[i] = static_cast<uint8_t>(~src[i]);
-        g_platform.display_flush(inv.data(), true);
-        delay(120);
+        g_platform.display_flush(inv.data(), false);
+        delay(80);
         g_platform.display_flush(src, true);
     } else {
         g_platform.display_flush(g_canvas.data(), full);

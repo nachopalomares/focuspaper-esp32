@@ -31,6 +31,13 @@ void AppController::init(bool restored_from_deep_sleep) {
         state_.menu_idx = 0;
         state_.menu_secondary = false;
         state_.zen_step = 0;
+        state_.pause_action_idx = 0;
+        state_.break_action_idx = 0;
+        state_.warmup_action_idx = 0;
+        state_.break_tip_idx = 0;
+        state_.stats_action_idx = 0;
+        state_.stats_confirm_replant = false;
+        state_.web_connecting = false;
         state_.block_end_flash = false;
         state_.last_tick_epoch = now;
         state_.last_activity_epoch = now;
@@ -52,10 +59,115 @@ void AppController::init(bool restored_from_deep_sleep) {
         }
     } else {
         if (state_.last_activity_epoch == 0) state_.last_activity_epoch = now;
+        state_.web_connecting = false;
+        if (state_.screen == ScreenMode::POMODORO_EDIT || state_.screen == ScreenMode::BONSAI_VIEW) {
+            state_.screen = ScreenMode::MENU;
+            state_.menu_secondary = true;
+            state_.menu_idx = 0;
+            mark_dirty(true);
+        } else if (state_.screen == ScreenMode::ZEN_BREAK) {
+            state_.zen_step = 0;
+            state_.screen = ScreenMode::POMODORO_BREAK;
+            mark_dirty(true);
+        }
         advance_elapsed(now);
     }
     clamp_indices();
+    last_selected_task_idx_ = (state_.selected_task_idx < static_cast<int>(tasks_.size()))
+        ? state_.selected_task_idx : 0;
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+}
+
+void AppController::advance_to_next_undone_task() {
+    if (tasks_.empty()) {
+        state_.selected_task_idx = 0;
+        return;
+    }
+    if (state_.selected_task_idx < 0 || state_.selected_task_idx >= static_cast<int>(tasks_.size())) {
+        state_.selected_task_idx = 0;
+    }
+    if (tasks_[state_.selected_task_idx].done) {
+        for (size_t i = 0; i < tasks_.size(); ++i) {
+            if (!tasks_[i].done) {
+                state_.selected_task_idx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+}
+
+void AppController::sync_button_mode() {
+    bool multi = false;
+    if (sync_stage_ != SyncStage::DONE_OK && sync_stage_ != SyncStage::DONE_ERROR) {
+        switch (state_.screen) {
+            case ScreenMode::MENU:
+            case ScreenMode::TASKS:
+            case ScreenMode::DEADLINES:
+            case ScreenMode::STATS:
+                multi = true;
+                break;
+            default:
+                multi = false;
+                break;
+        }
+    }
+    hal_.set_button_multi_click_enabled(multi);
+}
+
+int AppController::menu_item_count() const {
+    return state_.menu_secondary ? MENU_SECONDARY_COUNT : MENU_PRIMARY_COUNT;
+}
+
+int AppController::pause_action_count() const {
+    const TaskItem* t = active_task();
+    return (t != nullptr && !t->done) ? 3 : 2;
+}
+
+PauseAction AppController::pause_action_at(int idx) const {
+    if (pause_action_count() == 3) {
+        if (idx == 1) return PauseAction::COMPLETE_TASK;
+        if (idx == 2) return PauseAction::EXIT_OR_FINISH;
+        return PauseAction::RESUME;
+    }
+    return (idx == 1) ? PauseAction::EXIT_OR_FINISH : PauseAction::RESUME;
+}
+
+PauseAction AppController::current_pause_action() const {
+    return pause_action_at(static_cast<int>(state_.pause_action_idx));
+}
+
+int AppController::tasks_row_count() const {
+    return tasks_.empty() ? 1 : static_cast<int>(tasks_.size()) + 2;
+}
+
+int AppController::deadlines_row_count() const {
+    return static_cast<int>(deadlines_.size()) + 1;
+}
+
+const char* AppController::current_break_tip() const {
+    static const char* TIPS[4] = {
+        "Mira a lo lejos (6m) 20 segundos.",
+        "Suelta hombros y relaja la mandíbula.",
+        "Bebe agua y estira la espalda.",
+        "Respira lento: 4s inhalar, 4s exhalar."
+    };
+    return TIPS[state_.break_tip_idx % 4];
+}
+
+bool AppController::can_replant_bonsai() const {
+    return stats_.bonsai_xp >= 700;
+}
+
+void AppController::replant_bonsai() {
+    stats_.bonsai_completed_trees++;
+    stats_.bonsai_xp = (stats_.bonsai_xp >= 700) ? (stats_.bonsai_xp - 700) : 0;
+    stats_.bonsai_vitality = 3;
+    stats_.bonsai_species = (stats_.bonsai_species + 1) % 3;
+    Storage::save_stats(hal_, stats_);
+    state_.stats_confirm_replant = false;
+    state_.stats_action_idx = 0;
+    mark_dirty(true);
 }
 
 void AppController::clamp_indices() {
@@ -63,17 +175,41 @@ void AppController::clamp_indices() {
     if (state_.active_quote_idx < 0 || state_.active_quote_idx >= static_cast<int>(quotes_.size())) {
         state_.active_quote_idx = 0;
     }
-    if (tasks_.empty()) state_.selected_task_idx = 0;
-    else if (state_.selected_task_idx < 0 || state_.selected_task_idx >= static_cast<int>(tasks_.size())) {
-        state_.selected_task_idx = 0;
+    if (state_.screen == ScreenMode::TASKS) {
+        int max_t = tasks_row_count();
+        if (state_.selected_task_idx < 0 || state_.selected_task_idx >= max_t) {
+            state_.selected_task_idx = 0;
+        }
+    } else {
+        if (tasks_.empty()) state_.selected_task_idx = 0;
+        else if (state_.selected_task_idx < 0 || state_.selected_task_idx >= static_cast<int>(tasks_.size())) {
+            state_.selected_task_idx = 0;
+        }
     }
-    if (deadlines_.empty()) state_.selected_deadline_idx = 0;
-    else if (state_.selected_deadline_idx < 0 || state_.selected_deadline_idx >= static_cast<int>(deadlines_.size())) {
-        state_.selected_deadline_idx = 0;
+    if (last_selected_task_idx_ < 0 ||
+        (tasks_.empty() && last_selected_task_idx_ != 0) ||
+        (!tasks_.empty() && last_selected_task_idx_ >= static_cast<int>(tasks_.size()))) {
+        last_selected_task_idx_ = 0;
     }
-    int max_menu = state_.menu_secondary ? MENU_SECONDARY_COUNT : MENU_PRIMARY_COUNT;
+    if (state_.screen == ScreenMode::DEADLINES) {
+        int max_d = deadlines_row_count();
+        if (state_.selected_deadline_idx < 0 || state_.selected_deadline_idx >= max_d) {
+            state_.selected_deadline_idx = 0;
+        }
+    } else {
+        if (deadlines_.empty()) state_.selected_deadline_idx = 0;
+        else if (state_.selected_deadline_idx < 0 || state_.selected_deadline_idx >= static_cast<int>(deadlines_.size())) {
+            state_.selected_deadline_idx = 0;
+        }
+    }
+    int max_menu = menu_item_count();
     if (state_.menu_idx < 0 || state_.menu_idx >= max_menu) state_.menu_idx = 0;
     if (state_.zen_step < 0 || state_.zen_step > 2) state_.zen_step = 0;
+    if (state_.pause_action_idx >= static_cast<uint8_t>(pause_action_count())) state_.pause_action_idx = 0;
+    if (state_.break_action_idx > 1) state_.break_action_idx = 0;
+    if (state_.warmup_action_idx > 2) state_.warmup_action_idx = 0;
+    state_.break_tip_idx = static_cast<uint8_t>(state_.break_tip_idx % 4);
+    if (state_.stats_action_idx > 1) state_.stats_action_idx = 0;
 }
 
 void AppController::mark_dirty(bool force_full) {
@@ -102,44 +238,55 @@ bool AppController::consume_flash_alert() {
 void AppController::activate_menu_item() {
     if (!state_.menu_secondary) {
         switch (state_.menu_idx) {
-            case 0: start_focus(); break;
-            case 1: start_warmup(); break;
-            case 2: start_flowtime(0); break;
-            case 3:
+            case 0: start_warmup(); break;
+            case 1: start_flowtime(0); break;
+            case 2:
                 state_.screen = ScreenMode::TASKS;
+                state_.selected_task_idx = 0;
+                last_selected_task_idx_ = 0;
+                clamp_indices();
+                mark_dirty(false);
+                break;
+            case 3:
+                state_.screen = ScreenMode::DEADLINES;
+                state_.selected_deadline_idx = 0;
                 clamp_indices();
                 mark_dirty(false);
                 break;
             case 4: enter_hibernate(); break;
             case 5:
-            default:
                 state_.menu_secondary = true;
                 state_.menu_idx = 0;
+                mark_dirty(false);
+                break;
+            case 6:
+            default:
+                state_.screen = ScreenMode::IDLE;
                 mark_dirty(false);
                 break;
         }
     } else {
         switch (state_.menu_idx) {
             case 0:
-                state_.screen = ScreenMode::DEADLINES;
-                state_.selected_deadline_idx = 0;
-                mark_dirty(false);
+                cycle_profile();
                 break;
             case 1:
-                open_bonsai_view(ScreenMode::MENU);
+                trigger_sync_now(true);
                 break;
             case 2:
                 state_.screen = ScreenMode::STATS;
-                mark_dirty(false);
+                state_.stats_action_idx = 0;
+                state_.stats_confirm_replant = false;
+                mark_dirty(true);
                 break;
             case 3:
-                state_.screen = ScreenMode::POMODORO_EDIT;
-                state_.edit_field_idx = 0;
-                mark_dirty(false);
+                begin_web_portal_connect();
                 break;
             case 4:
             default:
-                toggle_web_portal();
+                state_.menu_secondary = false;
+                state_.menu_idx = 5;
+                mark_dirty(false);
                 break;
         }
     }
@@ -152,6 +299,9 @@ void AppController::on_button(ButtonEvent ev) {
         sync_stage_ = SyncStage::NONE;
         sync_result_expires_epoch_ = 0;
         mark_dirty(true);
+        sync_button_mode();
+        hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+        return;
     }
 
     uint64_t now = hal_.get_epoch_seconds();
@@ -159,10 +309,10 @@ void AppController::on_button(ButtonEvent ev) {
     datetime_ = hal_.get_datetime();
     sensors_ = hal_.read_sensors();
 
-    // User's preferred ultra-natural 1-button ergonomics:
-    // - 1x (short press)  = Navigate / Move / Cycle option
-    // - L  (long press)   = Enter / Confirm / Start / Trigger action
-    // - 2x (double press) = Back / Cancel / Quick secondary (next quote on Home)
+    // Universal 2-gesture contract:
+    // - 1x (short press)  = Move / Next / Cycle (or Pause in active focus)
+    // - L  (long press)   = Confirm / Select / Trigger
+    // - 2x (double press) = Optional fast Back on MENU / TASKS / DEADLINES / STATS only
     switch (state_.screen) {
         case ScreenMode::IDLE:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
@@ -172,16 +322,12 @@ void AppController::on_button(ButtonEvent ev) {
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 start_focus();
-            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now(true);
             }
-            // 2x is strictly Back/Exit everywhere; on IDLE you are already at root.
             break;
 
         case ScreenMode::MENU:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                int count = state_.menu_secondary ? MENU_SECONDARY_COUNT : MENU_PRIMARY_COUNT;
-                state_.menu_idx = (state_.menu_idx + 1) % count;
+                state_.menu_idx = (state_.menu_idx + 1) % menu_item_count();
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 activate_menu_item();
@@ -193,134 +339,189 @@ void AppController::on_button(ButtonEvent ev) {
                     state_.screen = ScreenMode::IDLE;
                 }
                 mark_dirty(false);
-            } else if (ev.gesture == ButtonGesture::QUAD_PRESS) {
-                toggle_web_portal();
             }
             break;
 
-        case ScreenMode::TASKS:
+        case ScreenMode::TASKS: {
+            int n = static_cast<int>(tasks_.size());
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                if (!tasks_.empty()) {
-                    state_.selected_task_idx = (state_.selected_task_idx + 1) % static_cast<int>(tasks_.size());
+                int count = tasks_row_count();
+                state_.selected_task_idx = (state_.selected_task_idx + 1) % count;
+                if (state_.selected_task_idx < n && !tasks_[state_.selected_task_idx].done) {
+                    last_selected_task_idx_ = state_.selected_task_idx;
+                }
+                mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                if (!tasks_.empty() && state_.selected_task_idx < n) {
+                    toggle_task_done(state_.selected_task_idx);
+                    if (!tasks_[state_.selected_task_idx].done) {
+                        last_selected_task_idx_ = state_.selected_task_idx;
+                    }
+                } else if (!tasks_.empty() && state_.selected_task_idx == n) {
+                    state_.selected_task_idx = last_selected_task_idx_;
+                    clamp_indices();
+                    start_focus();
+                } else {
+                    state_.screen = ScreenMode::MENU;
+                    state_.menu_secondary = false;
+                    state_.menu_idx = 2;
+                    state_.selected_task_idx = last_selected_task_idx_;
+                    clamp_indices();
                     mark_dirty(false);
                 }
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                toggle_task_done(state_.selected_task_idx);
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.screen = ScreenMode::IDLE;
+                state_.screen = ScreenMode::MENU;
+                state_.menu_secondary = false;
+                state_.menu_idx = 2;
+                state_.selected_task_idx = last_selected_task_idx_;
+                clamp_indices();
                 mark_dirty(false);
-            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now(true);
             }
             break;
+        }
 
         case ScreenMode::POMODORO_EDIT:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                step_edit_field();
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                if (state_.edit_field_idx < 4) {
-                    state_.edit_field_idx++;
-                    mark_dirty(false);
-                } else {
-                    state_.edit_field_idx = 0;
-                    flush_pending_config_edit();
-                    start_focus();
-                }
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.edit_field_idx = 0;
-                flush_pending_config_edit();
-                state_.screen = ScreenMode::MENU;
-                mark_dirty(false);
-            }
+            // Legacy unreachable screen: safely return to AJUSTES Y WEB -> Perfil
+            flush_pending_config_edit();
+            state_.edit_field_idx = 0;
+            state_.screen = ScreenMode::MENU;
+            state_.menu_secondary = true;
+            state_.menu_idx = 0;
+            mark_dirty(true);
             break;
 
         case ScreenMode::DEADLINES:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                if (!deadlines_.empty()) {
-                    state_.selected_deadline_idx = (state_.selected_deadline_idx + 1) % static_cast<int>(deadlines_.size());
+                state_.selected_deadline_idx = (state_.selected_deadline_idx + 1) % deadlines_row_count();
+                mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                if (state_.selected_deadline_idx == static_cast<int>(deadlines_.size())) {
+                    state_.screen = ScreenMode::MENU;
+                    state_.menu_secondary = false;
+                    state_.menu_idx = 3;
+                    state_.selected_deadline_idx = 0;
                     mark_dirty(false);
                 }
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                start_focus();
             } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
                 state_.screen = ScreenMode::MENU;
+                state_.menu_secondary = false;
+                state_.menu_idx = 3;
+                state_.selected_deadline_idx = 0;
                 mark_dirty(false);
-            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now(true);
             }
             break;
 
         case ScreenMode::STATS:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
-                open_bonsai_view(ScreenMode::STATS);
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.screen = ScreenMode::MENU;
-                mark_dirty(false);
+            if (!can_replant_bonsai()) {
+                if (ev.gesture == ButtonGesture::SHORT_PRESS ||
+                    ev.gesture == ButtonGesture::LONG_PRESS ||
+                    ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    state_.stats_action_idx = 0;
+                    state_.stats_confirm_replant = false;
+                    state_.screen = ScreenMode::MENU;
+                    state_.menu_secondary = true;
+                    state_.menu_idx = 2;
+                    mark_dirty(true);
+                }
+            } else if (state_.stats_confirm_replant) {
+                if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                    replant_bonsai();
+                } else if (ev.gesture == ButtonGesture::SHORT_PRESS ||
+                           ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    state_.stats_confirm_replant = false;
+                    mark_dirty(false);
+                }
+            } else {
+                if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                    state_.stats_action_idx = static_cast<uint8_t>((state_.stats_action_idx + 1) % 2);
+                    mark_dirty(false);
+                } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                    if (state_.stats_action_idx == 1) {
+                        state_.stats_confirm_replant = true;
+                        mark_dirty(false);
+                    } else {
+                        state_.stats_action_idx = 0;
+                        state_.stats_confirm_replant = false;
+                        state_.screen = ScreenMode::MENU;
+                        state_.menu_secondary = true;
+                        state_.menu_idx = 2;
+                        mark_dirty(true);
+                    }
+                } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+                    state_.stats_action_idx = 0;
+                    state_.stats_confirm_replant = false;
+                    state_.screen = ScreenMode::MENU;
+                    state_.menu_secondary = true;
+                    state_.menu_idx = 2;
+                    mark_dirty(true);
+                }
             }
             break;
 
         case ScreenMode::POMODORO_FOCUS:
+        case ScreenMode::FLOWTIME_FOCUS:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                state_.pause_action_idx = 0;
                 toggle_pause();
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                if (!tasks_.empty()) {
-                    tasks_[state_.selected_task_idx].done = true;
-                    Storage::save_tasks(hal_, tasks_);
-                    for (size_t i = 0; i < tasks_.size(); ++i) {
-                        if (!tasks_[i].done) {
-                            state_.selected_task_idx = static_cast<int>(i);
-                            break;
-                        }
-                    }
-                    mark_dirty(false);
-                }
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                request_abandon_or_cancel();
             }
+            // L and 2x intentionally do nothing in active focus (zero accidental misfires)
             break;
 
         case ScreenMode::POMODORO_PAUSED:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
-                toggle_pause();
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                request_abandon_or_cancel();
+        case ScreenMode::FLOWTIME_PAUSED:
+            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                state_.pause_action_idx =
+                    static_cast<uint8_t>((state_.pause_action_idx + 1) % pause_action_count());
+                mark_dirty(false);
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
+                PauseAction act = current_pause_action();
+                if (act == PauseAction::RESUME) {
+                    state_.pause_action_idx = 0;
+                    toggle_pause();
+                } else if (act == PauseAction::COMPLETE_TASK) {
+                    if (!tasks_.empty() && state_.selected_task_idx >= 0 &&
+                        state_.selected_task_idx < static_cast<int>(tasks_.size())) {
+                        tasks_[state_.selected_task_idx].done = true;
+                        Storage::save_tasks(hal_, tasks_);
+                        advance_to_next_undone_task();
+                        last_selected_task_idx_ = state_.selected_task_idx;
+                    }
+                    state_.pause_action_idx = 0;
+                    mark_dirty(false);
+                } else {
+                    if (state_.screen == ScreenMode::POMODORO_PAUSED) {
+                        int elapsed_sec = state_.total_block_seconds - state_.remaining_seconds;
+                        if (elapsed_sec < 60) cancel_session();
+                        else request_abandon_or_cancel();
+                    } else {
+                        if (state_.flow_elapsed_seconds < 300) cancel_session();
+                        else finish_flowtime();
+                    }
+                }
             }
             break;
 
         case ScreenMode::CONFIRM_ABANDON:
             if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 confirm_abandon();
-            } else if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                // 1x or 2x safely returns to studying! Only L confirms abandoning.
+            } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
                 state_.screen = state_.abandon_return_screen;
+                state_.pause_action_idx = 0;
                 state_.last_tick_epoch = hal_.get_epoch_seconds();
                 mark_dirty(false);
             }
             break;
 
         case ScreenMode::WARMUP_DONE:
-            if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                continue_from_warmup();
-            } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                start_flowtime(5);
-                state_.warmup_extended = true;
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                cancel_session();
-            }
-            break;
-
-        case ScreenMode::FLOWTIME_FOCUS:
-        case ScreenMode::FLOWTIME_PAUSED:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                toggle_pause();
+                state_.warmup_action_idx = static_cast<uint8_t>((state_.warmup_action_idx + 1) % 3);
+                mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                finish_flowtime();
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
-                    advance_elapsed(now);
-                }
-                if (state_.flow_elapsed_seconds >= 300) {
-                    request_abandon_or_cancel();
+                if (state_.warmup_action_idx == 0) {
+                    continue_from_warmup();
+                } else if (state_.warmup_action_idx == 1) {
+                    start_flowtime(5);
+                    state_.warmup_extended = true;
                 } else {
                     cancel_session();
                 }
@@ -329,61 +530,41 @@ void AppController::on_button(ButtonEvent ev) {
 
         case ScreenMode::POMODORO_BREAK:
             if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                state_.zen_step = 0;
-                state_.screen = ScreenMode::ZEN_BREAK;
+                state_.break_action_idx = static_cast<uint8_t>((state_.break_action_idx + 1) % 2);
                 mark_dirty(false);
             } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                skip_break();
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                cancel_session();
+                if (state_.break_action_idx == 0) skip_break();
+                else cancel_session();
             }
             break;
 
         case ScreenMode::ZEN_BREAK:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS || ev.gesture == ButtonGesture::LONG_PRESS) {
-                if (state_.zen_step < 2) {
-                    state_.zen_step++;
-                    mark_dirty(false);
-                } else {
-                    state_.zen_step = 0;
-                    state_.screen = ScreenMode::POMODORO_BREAK;
-                    mark_dirty(false);
-                }
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                state_.zen_step = 0;
-                state_.screen = ScreenMode::POMODORO_BREAK;
-                mark_dirty(false);
-            }
+            // Legacy unreachable screen: safely return to POMODORO_BREAK
+            state_.zen_step = 0;
+            state_.screen = ScreenMode::POMODORO_BREAK;
+            mark_dirty(true);
             break;
 
         case ScreenMode::BONSAI_VIEW:
-            if (ev.gesture == ButtonGesture::LONG_PRESS) {
-                if (stats_.bonsai_xp >= 700) {
-                    stats_.bonsai_completed_trees++;
-                    stats_.bonsai_xp = 0;
-                    stats_.bonsai_vitality = 3;
-                    stats_.bonsai_species = (stats_.bonsai_species + 1) % 3;
-                    Storage::save_stats(hal_, stats_);
-                    mark_dirty(true);
-                }
-            } else if (ev.gesture == ButtonGesture::DOUBLE_PRESS) {
-                if (state_.bonsai_return_screen == ScreenMode::POMODORO_BREAK && state_.remaining_seconds <= 0) {
-                    complete_break_block();
-                } else {
-                    state_.screen = state_.bonsai_return_screen;
-                    mark_dirty(false);
-                }
-            }
+            // Legacy unreachable screen: safely redirect to merged STATS
+            state_.stats_action_idx = 0;
+            state_.stats_confirm_replant = false;
+            state_.screen = ScreenMode::STATS;
+            mark_dirty(true);
             break;
 
         case ScreenMode::WEB_CONFIG:
-            if (ev.gesture == ButtonGesture::SHORT_PRESS) {
-                if (net_info_.ap_mode && !net_info_.ap_password.empty()) {
+            if (state_.web_connecting) {
+                break; // Wait for tick() to complete pending connect
+            } else if (!net_info_.active) {
+                toggle_web_portal();
+            } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
+                bool can_toggle = !net_info_.ap_mode || !net_info_.ap_password.empty();
+                if (can_toggle) {
                     state_.web_qr_wifi_mode = !state_.web_qr_wifi_mode;
-                    state_.dirty = true;
-                    state_.force_full_refresh = true;
+                    mark_dirty(true);
                 }
-            } else if (ev.gesture == ButtonGesture::LONG_PRESS || ev.gesture == ButtonGesture::DOUBLE_PRESS) {
+            } else if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 toggle_web_portal();
             }
             break;
@@ -391,9 +572,7 @@ void AppController::on_button(ButtonEvent ev) {
         case ScreenMode::HIBERNATE:
             if (ev.gesture == ButtonGesture::LONG_PRESS) {
                 start_focus();
-            } else if (ev.gesture == ButtonGesture::TRIPLE_PRESS) {
-                trigger_sync_now(true);
-            } else {
+            } else if (ev.gesture == ButtonGesture::SHORT_PRESS) {
                 state_.screen = ScreenMode::IDLE;
                 state_.last_idle_refresh_epoch = now;
                 pick_quote_for_tone(true);
@@ -402,6 +581,7 @@ void AppController::on_button(ButtonEvent ev) {
             break;
     }
 
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -410,6 +590,7 @@ void AppController::start_focus() {
     sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
+        state_.web_connecting = false;
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
     }
@@ -426,15 +607,9 @@ void AppController::start_focus() {
     state_.posture_alert_active = false;
     state_.last_posture_minute = -1;
     state_.zen_step = 0;
-    if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
-        for (size_t i = 0; i < tasks_.size(); ++i) {
-            if (!tasks_[i].done) {
-                state_.selected_task_idx = static_cast<int>(i);
-                break;
-            }
-        }
-    }
+    advance_to_next_undone_task();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -443,6 +618,7 @@ void AppController::start_warmup() {
     sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
+        state_.web_connecting = false;
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
     }
@@ -458,7 +634,9 @@ void AppController::start_warmup() {
     state_.posture_alert_active = false;
     state_.last_posture_minute = -1;
     state_.zen_step = 0;
+    advance_to_next_undone_task();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -470,20 +648,29 @@ void AppController::continue_from_warmup() {
     state_.last_posture_minute = -1;
 
     if (p.focus_min <= 5) {
-        // Warmup already covered the full profile duration — transition straight to break
+        // Warmup already covered the full profile duration (session & 5 min already recorded
+        // in complete_focus_block) — credit task pomodoro, flash alert, and transition to break.
+        if (!tasks_.empty() && state_.selected_task_idx < static_cast<int>(tasks_.size())) {
+            tasks_[state_.selected_task_idx].completed_pomodoros++;
+            Storage::save_tasks(hal_, tasks_);
+        }
         state_.warmup_extended = false;
         state_.is_long_break = (state_.current_cycle >= p.cycles_before_long);
         int break_min = state_.is_long_break ? p.long_break_min : p.short_break_min;
         state_.screen = ScreenMode::POMODORO_BREAK;
+        state_.break_action_idx = 0;
+        state_.break_tip_idx = static_cast<uint8_t>((state_.break_tip_idx + 1) % 4);
         pick_quote_for_tone(true);
         state_.total_block_seconds = break_min * 60;
         state_.remaining_seconds = state_.total_block_seconds;
         state_.last_tick_epoch = hal_.get_epoch_seconds();
         state_.last_rendered_minute = break_min;
         state_.just_completed_block = true;
+        state_.block_end_flash = true;
         state_.zen_step = 0;
         sensors_ = hal_.read_sensors();
         mark_dirty(true);
+        sync_button_mode();
         hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         return;
     }
@@ -497,6 +684,7 @@ void AppController::continue_from_warmup() {
     state_.last_rendered_minute = rem_min;
     state_.just_completed_block = false;
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -505,6 +693,7 @@ void AppController::start_flowtime(int initial_minutes) {
     sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
+        state_.web_connecting = false;
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
     }
@@ -519,15 +708,9 @@ void AppController::start_flowtime(int initial_minutes) {
     state_.posture_alert_active = false;
     state_.last_posture_minute = -1;
     state_.zen_step = 0;
-    if (!tasks_.empty() && tasks_[state_.selected_task_idx].done) {
-        for (size_t i = 0; i < tasks_.size(); ++i) {
-            if (!tasks_[i].done) {
-                state_.selected_task_idx = static_cast<int>(i);
-                break;
-            }
-        }
-    }
+    advance_to_next_undone_task();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -566,6 +749,8 @@ void AppController::finish_flowtime() {
     state_.return_to_flowtime = true;
     state_.is_long_break = (break_min >= 12);
     state_.screen = ScreenMode::POMODORO_BREAK;
+    state_.break_action_idx = 0;
+    state_.break_tip_idx = static_cast<uint8_t>((state_.break_tip_idx + 1) % 4);
     pick_quote_for_tone(true);
     state_.total_block_seconds = break_min * 60;
     state_.remaining_seconds = state_.total_block_seconds;
@@ -576,6 +761,7 @@ void AppController::finish_flowtime() {
     state_.block_end_flash = true;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -585,25 +771,30 @@ void AppController::toggle_pause() {
         advance_elapsed(now);
         if (state_.screen == ScreenMode::POMODORO_FOCUS) {
             state_.screen = ScreenMode::POMODORO_PAUSED;
+            state_.pause_action_idx = 0;
             state_.posture_alert_active = false;
             mark_dirty(false);
         }
     } else if (state_.screen == ScreenMode::POMODORO_PAUSED) {
         state_.screen = ScreenMode::POMODORO_FOCUS;
+        state_.pause_action_idx = 0;
         state_.last_tick_epoch = now;
         mark_dirty(false);
     } else if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
         advance_elapsed(now);
         if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
             state_.screen = ScreenMode::FLOWTIME_PAUSED;
+            state_.pause_action_idx = 0;
             state_.posture_alert_active = false;
             mark_dirty(false);
         }
     } else if (state_.screen == ScreenMode::FLOWTIME_PAUSED) {
         state_.screen = ScreenMode::FLOWTIME_FOCUS;
+        state_.pause_action_idx = 0;
         state_.last_tick_epoch = now;
         mark_dirty(false);
     }
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -613,11 +804,15 @@ void AppController::request_abandon_or_cancel() {
             advance_elapsed(hal_.get_epoch_seconds());
         }
         if (state_.screen == ScreenMode::POMODORO_FOCUS || state_.screen == ScreenMode::POMODORO_PAUSED) {
-            state_.abandon_return_screen = state_.screen;
-            state_.screen = ScreenMode::CONFIRM_ABANDON;
-            mark_dirty(false);
-            hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
-            return;
+            int elapsed_sec = state_.total_block_seconds - state_.remaining_seconds;
+            if (elapsed_sec >= 60) {
+                state_.abandon_return_screen = state_.screen;
+                state_.screen = ScreenMode::CONFIRM_ABANDON;
+                mark_dirty(false);
+                sync_button_mode();
+                hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+                return;
+            }
         }
     } else if (state_.screen == ScreenMode::FLOWTIME_FOCUS || state_.screen == ScreenMode::FLOWTIME_PAUSED) {
         if (state_.screen == ScreenMode::FLOWTIME_FOCUS) {
@@ -628,6 +823,7 @@ void AppController::request_abandon_or_cancel() {
             state_.abandon_return_screen = state_.screen;
             state_.screen = ScreenMode::CONFIRM_ABANDON;
             mark_dirty(false);
+            sync_button_mode();
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
             return;
         }
@@ -668,6 +864,7 @@ void AppController::confirm_abandon() {
         state_.active_quote_idx = tough_indices[next_random_u32() % tough_indices.size()];
     }
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -692,11 +889,42 @@ void AppController::cancel_session() {
     sensors_ = hal_.read_sensors();
     next_quote();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
 void AppController::skip_break() {
     complete_break_block();
+    sync_button_mode();
+    hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+}
+
+void AppController::begin_web_portal_connect() {
+    sync_stage_ = SyncStage::NONE;
+    sync_result_expires_epoch_ = 0;
+    flush_pending_config_edit();
+    state_.screen = ScreenMode::WEB_CONFIG;
+    state_.web_connecting = true;
+    uint64_t now = hal_.get_epoch_seconds();
+    state_.web_started_epoch = now;
+    state_.last_tick_epoch = now;
+    mark_dirty(true);
+    sync_button_mode();
+    hal_.set_power_hint(PowerHint::LIGHT_SLEEP, 1U);
+}
+
+void AppController::complete_pending_web_connect() {
+    if (!state_.web_connecting) return;
+    state_.web_connecting = false;
+    net_info_ = hal_.start_web_portal();
+    datetime_ = hal_.get_datetime();
+    sensors_ = hal_.read_sensors();
+    state_.web_qr_wifi_mode = (net_info_.active && net_info_.ap_mode && !net_info_.ap_password.empty());
+    uint64_t now = hal_.get_epoch_seconds();
+    state_.web_started_epoch = now;
+    state_.last_tick_epoch = now;
+    mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 
@@ -705,6 +933,7 @@ void AppController::toggle_web_portal() {
     sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
+        state_.web_connecting = false;
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
         state_.screen = ScreenMode::IDLE;
@@ -714,15 +943,25 @@ void AppController::toggle_web_portal() {
         state_.last_rendered_minute = datetime_.minute;
         mark_dirty(true);
     } else {
+        state_.web_connecting = false;
         net_info_ = hal_.start_web_portal();
         datetime_ = hal_.get_datetime();
         sensors_ = hal_.read_sensors();
         state_.screen = ScreenMode::WEB_CONFIG;
-        state_.web_qr_wifi_mode = (net_info_.ap_mode && !net_info_.ap_password.empty());
-        state_.web_started_epoch = hal_.get_epoch_seconds();
+        state_.web_qr_wifi_mode = (net_info_.active && net_info_.ap_mode && !net_info_.ap_password.empty());
+        uint64_t now = hal_.get_epoch_seconds();
+        state_.web_started_epoch = now;
+        state_.last_tick_epoch = now;
         mark_dirty(true);
     }
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
+}
+
+bool AppController::close_web_portal() {
+    if (state_.screen != ScreenMode::WEB_CONFIG) return false;
+    toggle_web_portal();
+    return true;
 }
 
 QuoteTone AppController::desired_quote_tone() const {
@@ -790,6 +1029,7 @@ void AppController::cycle_profile() {
         Storage::save_config(hal_, config_);
     }
     if (state_.screen == ScreenMode::IDLE ||
+        state_.screen == ScreenMode::MENU ||
         state_.screen == ScreenMode::POMODORO_EDIT) {
         state_.total_block_seconds = config_.current_profile().focus_min * 60;
         state_.remaining_seconds = state_.total_block_seconds;
@@ -843,19 +1083,26 @@ void AppController::toggle_task_done(int idx) {
 void AppController::select_task(int idx) {
     if (idx < 0 || idx >= static_cast<int>(tasks_.size())) return;
     state_.selected_task_idx = idx;
+    last_selected_task_idx_ = idx;
     mark_dirty(false);
 }
 
+bool AppController::set_selected_task(int idx) {
+    if (idx < 0 || idx >= static_cast<int>(tasks_.size())) return false;
+    state_.selected_task_idx = idx;
+    last_selected_task_idx_ = idx;
+    mark_dirty(false);
+    return true;
+}
+
 void AppController::touch_web_activity() {
-    if (state_.screen != ScreenMode::WEB_CONFIG) return;
+    if (state_.screen != ScreenMode::WEB_CONFIG || !net_info_.active) return;
     uint64_t now = hal_.get_epoch_seconds();
     state_.web_started_epoch = now;
     state_.last_activity_epoch = now;
 }
 
 bool AppController::trigger_sync_now(bool show_ui) {
-    std::string ics_raw;
-    std::string tasks_raw;
     std::vector<std::string> completed_sync_ids;
     for (const auto& t : tasks_) {
         if (!t.sync_id.empty() && t.done) {
@@ -863,32 +1110,28 @@ bool AppController::trigger_sync_now(bool show_ui) {
         }
     }
 
+    std::function<void(SyncStage)> progress_cb;
     if (show_ui) {
         sync_stage_ = SyncStage::WIFI;
         sync_result_expires_epoch_ = 0;
         if (immediate_render_cb_) immediate_render_cb_(false);
-        hal_.set_sync_progress_callback([this](SyncStage st) {
+        progress_cb = [this](SyncStage st) {
             if (st != sync_stage_) {
                 sync_stage_ = st;
                 if (immediate_render_cb_) immediate_render_cb_(false);
             }
-        });
+        };
     }
 
-    bool ok = hal_.run_nightly_sync(config_.wifi_ssid, config_.wifi_password,
-                                    config_.ical_url, ics_raw,
-                                    config_.tasks_sync_url, completed_sync_ids,
-                                    tasks_raw);
-    hal_.set_sync_progress_callback(nullptr);
+    SyncResult res = hal_.run_sync_detailed(config_.wifi_ssid, config_.wifi_password,
+                                            config_.ical_url, config_.tasks_sync_url,
+                                            completed_sync_ids, progress_cb);
 
     datetime_ = hal_.get_datetime();
-    if (ok) {
-        state_.last_nightly_sync_day_key = datetime_.day_key();
-        state_.last_auto_sync_epoch = hal_.get_epoch_seconds();
-    }
 
-    if (ok && !ics_raw.empty()) {
-        auto parsed = IcsParser::parse(ics_raw, datetime_.day_key(), config_.ical_filter_keywords);
+    // Apply ICS deadlines independently whenever ICS succeeded (even if Tasks failed!)
+    if (res.ics_ok && !res.ics_raw.empty()) {
+        auto parsed = IcsParser::parse(res.ics_raw, datetime_.day_key(), config_.ical_filter_keywords);
         if (parsed.size() > 16) parsed.resize(16);
         std::vector<DeadlineItem> merged;
         // Preserve manual (non-ICS) deadlines, unless an incoming ICS event has the same title
@@ -934,64 +1177,131 @@ bool AppController::trigger_sync_now(bool show_ui) {
         Storage::save_deadlines(hal_, deadlines_);
     }
 
-    if (ok && !config_.tasks_sync_url.empty() && !tasks_raw.empty()) {
-        std::vector<TaskItem> parsed_tasks;
-        if (TaskSyncParser::parse(tasks_raw, parsed_tasks)) {
-            std::vector<TaskItem> merged_tasks;
-            uint32_t next_id = 1;
-            auto match_existing = [&](const TaskItem& incoming) -> const TaskItem* {
-                if (!incoming.sync_id.empty()) {
-                    for (const auto& ex : tasks_) {
-                        if (!ex.sync_id.empty() && ex.sync_id == incoming.sync_id) return &ex;
+    // Apply Google Tasks independently whenever Tasks succeeded (even if ICS failed!)
+    if (res.tasks_requested && res.tasks_ok) {
+        if (res.tasks_raw.empty()) {
+            res.tasks_ok = false;
+            if (res.error_detail.empty()) res.error_detail = "Error Google Tasks";
+        } else {
+            std::vector<TaskItem> parsed_tasks;
+            if (TaskSyncParser::parse(res.tasks_raw, parsed_tasks)) {
+                constexpr size_t MAX_PUSHED_SYNC_IDS = 12;
+                std::vector<bool> matched_existing(tasks_.size(), false);
+                std::vector<TaskItem> merged_tasks;
+                uint32_t next_id = 1;
+
+                auto match_existing_idx = [&](const TaskItem& incoming) -> int {
+                    if (!incoming.sync_id.empty()) {
+                        for (size_t i = 0; i < tasks_.size(); ++i) {
+                            if (!matched_existing[i] && !tasks_[i].sync_id.empty() &&
+                                tasks_[i].sync_id == incoming.sync_id) {
+                                return static_cast<int>(i);
+                            }
+                        }
+                    }
+                    std::string in_low = IcsParser::to_lower_utf8(incoming.title);
+                    for (size_t i = 0; i < tasks_.size(); ++i) {
+                        if (!matched_existing[i] && IcsParser::to_lower_utf8(tasks_[i].title) == in_low) {
+                            return static_cast<int>(i);
+                        }
+                    }
+                    return -1;
+                };
+
+                auto is_unpushed_completed_id = [&](const std::string& sid) -> bool {
+                    for (size_t i = MAX_PUSHED_SYNC_IDS; i < completed_sync_ids.size(); ++i) {
+                        if (completed_sync_ids[i] == sid) return true;
+                    }
+                    return false;
+                };
+
+                for (auto& pt : parsed_tasks) {
+                    int ex_idx = match_existing_idx(pt);
+                    if (ex_idx >= 0) {
+                        matched_existing[static_cast<size_t>(ex_idx)] = true;
+                        const TaskItem& ex = tasks_[static_cast<size_t>(ex_idx)];
+                        pt.completed_pomodoros = ex.completed_pomodoros;
+                        pt.target_pomodoros = ex.target_pomodoros;
+                        if (pt.subject.empty()) pt.subject = ex.subject;
+                        // Never revert a locally completed task back to undone if remote still lists it open
+                        if (ex.done && !pt.done) pt.done = true;
+                    }
+                    pt.id = next_id++;
+                    merged_tasks.push_back(std::move(pt));
+                }
+
+                // Preserve manual tasks AND synced tasks dropped by remote 20/30-task cap or 12-ID push cap
+                for (size_t i = 0; i < tasks_.size(); ++i) {
+                    if (matched_existing[i]) continue;
+                    const TaskItem& ex = tasks_[i];
+                    if (ex.sync_id.empty()) {
+                        std::string ex_low = IcsParser::to_lower_utf8(ex.title);
+                        bool dup = false;
+                        for (const auto& mt : merged_tasks) {
+                            if (IcsParser::to_lower_utf8(mt.title) == ex_low) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup && merged_tasks.size() < 40) {
+                            TaskItem keep = ex;
+                            keep.id = next_id++;
+                            merged_tasks.push_back(std::move(keep));
+                        }
+                    } else {
+                        const bool keep_undone_progress = (!ex.done && ex.completed_pomodoros > 0);
+                        const bool keep_unpushed_done = (ex.done && is_unpushed_completed_id(ex.sync_id));
+                        if ((keep_undone_progress || keep_unpushed_done) && merged_tasks.size() < 40) {
+                            TaskItem keep = ex;
+                            keep.id = next_id++;
+                            merged_tasks.push_back(std::move(keep));
+                        }
                     }
                 }
-                std::string in_low = IcsParser::to_lower_utf8(incoming.title);
-                for (const auto& ex : tasks_) {
-                    if (IcsParser::to_lower_utf8(ex.title) == in_low) return &ex;
-                }
-                return nullptr;
-            };
 
-            for (auto& pt : parsed_tasks) {
-                const TaskItem* ex = match_existing(pt);
-                if (ex) {
-                    pt.completed_pomodoros = ex->completed_pomodoros;
-                    pt.target_pomodoros = ex->target_pomodoros;
-                    if (pt.subject.empty()) pt.subject = ex->subject;
-                }
-                pt.id = next_id++;
-                merged_tasks.push_back(std::move(pt));
+                tasks_ = std::move(merged_tasks);
+                clamp_indices();
+                Storage::save_tasks(hal_, tasks_);
+            } else {
+                res.tasks_ok = false;
+                res.error_detail = "Error Google Tasks";
             }
-
-            // Preserve manual (non-synced) tasks whose title doesn't collide with synced ones
-            for (const auto& ex : tasks_) {
-                if (!ex.sync_id.empty()) continue;
-                std::string ex_low = IcsParser::to_lower_utf8(ex.title);
-                bool dup = false;
-                for (const auto& mt : merged_tasks) {
-                    if (IcsParser::to_lower_utf8(mt.title) == ex_low) {
-                        dup = true;
-                        break;
-                    }
-                }
-                if (!dup && merged_tasks.size() < 24) {
-                    TaskItem keep = ex;
-                    keep.id = next_id++;
-                    merged_tasks.push_back(std::move(keep));
-                }
-            }
-
-            tasks_ = std::move(merged_tasks);
-            clamp_indices();
-            Storage::save_tasks(hal_, tasks_);
         }
+    }
+
+    has_synced_ = true;
+    last_sync_ntp_ok_ = res.ntp_ok && (datetime_.year >= 2020);
+    last_sync_ics_ok_ = res.ics_requested ? res.ics_ok : res.wifi_ok;
+    last_sync_tasks_ok_ = res.tasks_requested ? res.tasks_ok : res.wifi_ok;
+
+    const bool ok = res.wifi_ok && res.ntp_ok &&
+                    (!res.ics_requested || res.ics_ok) &&
+                    (!res.tasks_requested || res.tasks_ok);
+
+    if (ok) {
+        last_sync_error_.clear();
+        state_.last_nightly_sync_day_key = datetime_.day_key();
+        state_.last_auto_sync_epoch = hal_.get_epoch_seconds();
+    } else if (!res.error_detail.empty()) {
+        last_sync_error_ = res.error_detail;
+    } else if (!res.wifi_ok) {
+        last_sync_error_ = "Sin Wi-Fi";
+    } else if (!res.ntp_ok) {
+        last_sync_error_ = "Error NTP";
+    } else if (res.ics_requested && !res.ics_ok) {
+        last_sync_error_ = "Error Calendario";
+    } else if (res.tasks_requested && !res.tasks_ok) {
+        last_sync_error_ = "Error Google Tasks";
+    } else {
+        last_sync_error_ = "Error al sincronizar";
     }
 
     sensors_ = hal_.read_sensors();
     if (show_ui) {
         sync_stage_ = ok ? SyncStage::DONE_OK : SyncStage::DONE_ERROR;
-        sync_result_expires_epoch_ = hal_.get_epoch_seconds() + (ok ? 2ULL : 3ULL);
-        mark_dirty(false);
+        sync_result_expires_epoch_ = hal_.get_epoch_seconds() + (ok ? 4ULL : 6ULL);
+        mark_dirty(true);
+        sync_button_mode();
         hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
     } else {
         mark_dirty(false);
@@ -1062,6 +1372,7 @@ void AppController::tick() {
 
 void AppController::maybe_run_nightly_sync() {
     if (datetime_.year < 2020) return;
+    if (config_.wifi_ssid.empty()) return;
 
     if (config_.nightly_sync_enabled) {
         uint32_t today = datetime_.day_key();
@@ -1109,6 +1420,7 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             sync_stage_ = SyncStage::NONE;
             sync_result_expires_epoch_ = 0;
             mark_dirty(true);
+            sync_button_mode();
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         }
     }
@@ -1127,6 +1439,7 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
                 state_.screen = ScreenMode::POMODORO_PAUSED;
                 state_.posture_alert_active = false;
                 mark_dirty(true);
+                sync_button_mode();
                 hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
                 return;
             }
@@ -1135,11 +1448,15 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             if (state_.remaining_seconds <= 0) {
                 if (state_.screen == ScreenMode::POMODORO_FOCUS) complete_focus_block();
                 else complete_break_block();
+                sync_button_mode();
             } else {
                 int display_min = (state_.remaining_seconds + 59) / 60;
                 if (display_min != state_.last_rendered_minute) {
                     state_.last_rendered_minute = display_min;
                     sensors_ = hal_.read_sensors();
+                    if (state_.screen == ScreenMode::POMODORO_BREAK) {
+                        state_.break_tip_idx = static_cast<uint8_t>((state_.break_tip_idx + 1) % 4);
+                    }
                     bool trigger_posture = false;
                     if (state_.screen == ScreenMode::POMODORO_FOCUS &&
                         config_.posture_reminder_min > 0 && !state_.is_warmup) {
@@ -1171,6 +1488,7 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
                 state_.screen = ScreenMode::FLOWTIME_PAUSED;
                 state_.posture_alert_active = false;
                 mark_dirty(true);
+                sync_button_mode();
                 hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
                 return;
             }
@@ -1215,15 +1533,23 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             state_.last_idle_refresh_epoch = now_epoch;
             sensors_ = hal_.read_sensors();
             pick_quote_for_tone(true);
-            mark_dirty(false);
+            mark_dirty(true);
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         }
     } else if (state_.screen == ScreenMode::HIBERNATE) {
         state_.last_tick_epoch = now_epoch;
         maybe_run_nightly_sync();
     } else if (state_.screen == ScreenMode::WEB_CONFIG) {
+        if (state_.web_connecting) {
+            if (!state_.dirty) {
+                complete_pending_web_connect();
+            }
+            return;
+        }
         state_.last_tick_epoch = now_epoch;
-        uint64_t timeout_sec = static_cast<uint64_t>(config_.web_timeout_min) * 60ULL;
+        uint64_t timeout_sec = net_info_.active
+            ? static_cast<uint64_t>(config_.web_timeout_min) * 60ULL
+            : 15ULL;
         if (now_epoch >= state_.web_started_epoch + timeout_sec) {
             toggle_web_portal();
         }
@@ -1237,8 +1563,9 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             if (state_.remaining_seconds > 0) {
                 state_.remaining_seconds = std::max(0, state_.remaining_seconds - safe_dt);
             }
-            if (state_.remaining_seconds <= 0 && state_.screen == ScreenMode::BONSAI_VIEW) {
+            if (state_.remaining_seconds <= 0) {
                 complete_break_block();
+                sync_button_mode();
                 hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
             }
         }
@@ -1255,6 +1582,7 @@ void AppController::advance_elapsed(uint64_t now_epoch) {
             state_.last_idle_refresh_epoch = now_epoch;
             state_.last_rendered_minute = datetime_.minute;
             mark_dirty(false);
+            sync_button_mode();
             hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
         }
     } else {
@@ -1267,6 +1595,7 @@ void AppController::complete_focus_block() {
         record_completed_session(5);
         state_.is_warmup = false;
         state_.warmup_extended = false;
+        state_.warmup_action_idx = 0;
         state_.screen = ScreenMode::WARMUP_DONE;
         state_.just_completed_block = true;
         state_.block_end_flash = true;
@@ -1293,6 +1622,8 @@ void AppController::complete_focus_block() {
     state_.is_long_break = (state_.current_cycle >= p.cycles_before_long);
     int break_min = state_.is_long_break ? p.long_break_min : p.short_break_min;
     state_.screen = ScreenMode::POMODORO_BREAK;
+    state_.break_action_idx = 0;
+    state_.break_tip_idx = static_cast<uint8_t>((state_.break_tip_idx + 1) % 4);
     pick_quote_for_tone(true);
     state_.total_block_seconds = break_min * 60;
     state_.remaining_seconds = state_.total_block_seconds;
@@ -1456,7 +1787,9 @@ void AppController::record_abandoned_session() {
     }
     if (!found) {
         stats_.history.push_back({today, datetime_.weekday, 0, 0, 1});
-        if (stats_.history.size() > 14) stats_.history.erase(stats_.history.begin());
+        std::sort(stats_.history.begin(), stats_.history.end(),
+                  [](const DailyRecord& a, const DailyRecord& b) { return a.day_key < b.day_key; });
+        while (stats_.history.size() > 14) stats_.history.erase(stats_.history.begin());
     }
     Storage::save_stats(hal_, stats_);
 }
@@ -1528,6 +1861,12 @@ uint32_t AppController::recommended_sleep_seconds() const {
             return std::min(night_s, auto_s);
         }
         case ScreenMode::WEB_CONFIG:
+            if (state_.web_connecting) return 1U;
+            if (!net_info_.active) {
+                uint64_t now = state_.last_tick_epoch;
+                if (now >= state_.web_started_epoch + 15ULL) return 1;
+                return static_cast<uint32_t>((state_.web_started_epoch + 15ULL) - now);
+            }
             return 0;
         case ScreenMode::MENU:
         case ScreenMode::TASKS:
@@ -1554,7 +1893,10 @@ uint32_t AppController::recommended_sleep_seconds() const {
 
 PowerHint AppController::recommended_power_hint() const {
     if (sync_stage_ != SyncStage::NONE) return PowerHint::LIGHT_SLEEP;
-    if (state_.screen == ScreenMode::WEB_CONFIG) return PowerHint::WIFI_PORTAL;
+    if (state_.screen == ScreenMode::WEB_CONFIG) {
+        if (state_.web_connecting) return PowerHint::LIGHT_SLEEP;
+        return net_info_.active ? PowerHint::WIFI_PORTAL : PowerHint::LIGHT_SLEEP;
+    }
     if (state_.screen == ScreenMode::IDLE || state_.screen == ScreenMode::HIBERNATE) {
         return PowerHint::DEEP_SLEEP;
     }
@@ -1592,6 +1934,7 @@ void AppController::open_bonsai_view(ScreenMode return_to) {
     state_.bonsai_return_screen = return_to;
     state_.screen = ScreenMode::BONSAI_VIEW;
     mark_dirty(false);
+    sync_button_mode();
 }
 
 void AppController::enter_hibernate() {
@@ -1599,6 +1942,7 @@ void AppController::enter_hibernate() {
     sync_result_expires_epoch_ = 0;
     flush_pending_config_edit();
     if (state_.screen == ScreenMode::WEB_CONFIG) {
+        state_.web_connecting = false;
         hal_.stop_web_portal();
         net_info_ = hal_.get_network_info();
     }
@@ -1606,6 +1950,7 @@ void AppController::enter_hibernate() {
     state_.posture_alert_active = false;
     sensors_ = hal_.read_sensors();
     mark_dirty(true);
+    sync_button_mode();
     hal_.set_power_hint(recommended_power_hint(), recommended_sleep_seconds());
 }
 

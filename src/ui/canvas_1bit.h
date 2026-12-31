@@ -6,9 +6,10 @@
 #include <vector>
 
 enum class FontStyle : uint8_t {
-    UI = 0,       // Proportional Verdana 9.5pt (crisp UI labels, lists, docks)
-    UI_BOLD = 1,  // Proportional Verdana Bold 9.5pt (headers, badges, selected rows)
-    QUOTE = 2     // Proportional Verdana 11.5pt (high-legibility reading font for quotes)
+    UI = 0,       // Proportional Verdana 9.5pt (secondary metadata, counters, footers)
+    UI_BOLD = 1,  // Proportional Verdana Bold 9.5pt (compact badges, key-caps, top-bar headers)
+    QUOTE = 2,    // Proportional Verdana Bold 12px (9px cap, 2px stems: quotes, rows, tips)
+    UI_LG = 3     // Proportional Verdana Bold 15px (11px cap / 2.13mm, 2px stems: tasks, headlines)
 };
 
 // Ultra-lightweight 1-bit monochrome canvas (250x122 -> 3,904 bytes RAM)
@@ -31,6 +32,7 @@ public:
     void draw_round_rect(int x, int y, int w, int h, int r, bool white = BLACK);
     void fill_round_rect(int x, int y, int w, int h, int r, bool white = BLACK);
     void draw_dotted_hline(int x, int y, int w, int step = 3, bool white = BLACK);
+    void draw_dashed_hline(int x, int y, int w, int dash = 2, int step = 5, bool white = BLACK);
 
     // Safe UTF-8 truncation by Unicode codepoint count (never splits multibyte chars)
     static std::string utf8_truncate_chars(const std::string& s, size_t max_chars);

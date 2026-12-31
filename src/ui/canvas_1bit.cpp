@@ -6,6 +6,7 @@
 namespace {
 const EinkFonts::Font& font_for(FontStyle style) {
     switch (style) {
+        case FontStyle::UI_LG:   return EinkFonts::UI_LG;
         case FontStyle::QUOTE:   return EinkFonts::QUOTE_MD;
         case FontStyle::UI_BOLD:
         case FontStyle::UI:
@@ -64,6 +65,15 @@ void Canvas1Bit::draw_vline(int x, int y, int h, bool white) {
 void Canvas1Bit::draw_dotted_hline(int x, int y, int w, int step, bool white) {
     if (step < 2) step = 2;
     for (int i = 0; i < w; i += step) set_pixel(x + i, y, white);
+}
+
+void Canvas1Bit::draw_dashed_hline(int x, int y, int w, int dash, int step, bool white) {
+    if (dash < 1) dash = 1;
+    if (step <= dash) step = dash + 1;
+    for (int i = 0; i < w; i += step) {
+        int seg = std::min(dash, w - i);
+        draw_hline(x + i, y, seg, white);
+    }
 }
 
 void Canvas1Bit::draw_rect(int x, int y, int w, int h, bool white) {

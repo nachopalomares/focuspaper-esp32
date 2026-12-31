@@ -13,10 +13,6 @@
 
 namespace {
 
-constexpr uint32_t LONG_PRESS_MS = 750;
-constexpr uint32_t DOUBLE_CLICK_MS = 320;
-constexpr uint32_t DEBOUNCE_MS = 35;
-
 struct SingleButtonHelp {
     const char* short_act;
     const char* long_act;
@@ -26,39 +22,39 @@ struct SingleButtonHelp {
 SingleButtonHelp help_for_screen(ScreenMode mode) {
     switch (mode) {
         case ScreenMode::IDLE:
-            return {"Abrir Menú", "Empezar Pomodoro", "— (ya en Inicio)"};
+            return {"Abrir Menú", "Empezar Pomodoro", "— (0ms 1x)"};
         case ScreenMode::MENU:
-            return {"Mover fila", "Entrar / Más opc.", "Atrás / Inicio"};
+            return {"Mover fila", "Abrir / Cambiar", "Atrás (opcional)"};
         case ScreenMode::POMODORO_FOCUS:
-            return {"Pausar sesión", "Marcar tarea hecha", "Confirmar abandono"};
+            return {"Pausar sesión", "— (sin misfire)", "— (0ms 1x)"};
         case ScreenMode::POMODORO_PAUSED:
-            return {"Sin acción (seguro)", "Reanudar sesión", "Salir (confirmar)"};
+            return {"Elegir acción", "Ejecutar acción", "— (0ms 1x)"};
         case ScreenMode::CONFIRM_ABANDON:
-            return {"Seguir estudiando", "Rendirme (registra)", "Seguir estudiando"};
+            return {"Seguir estudiando", "Rendirme (registra)", "— (0ms 1x)"};
         case ScreenMode::WARMUP_DONE:
-            return {"Seguir en Flowtime", "Extender bloque", "Volver a Inicio"};
+            return {"Elegir opción", "Confirmar opción", "— (0ms 1x)"};
         case ScreenMode::FLOWTIME_FOCUS:
-            return {"Pausar flujo", "Terminar y descansar", "Salir (>=5m conf.)"};
+            return {"Pausar flujo", "— (sin misfire)", "— (0ms 1x)"};
         case ScreenMode::FLOWTIME_PAUSED:
-            return {"Reanudar flujo", "Terminar y descansar", "Salir (>=5m conf.)"};
+            return {"Elegir acción", "Ejecutar acción", "— (0ms 1x)"};
         case ScreenMode::POMODORO_BREAK:
-            return {"Pausa Zen (3 pasos)", "Saltar descanso", "Volver a Inicio"};
+            return {"Saltar / Inicio", "Confirmar opción", "— (0ms 1x)"};
         case ScreenMode::ZEN_BREAK:
-            return {"Siguiente paso", "Siguiente / Volver", "Volver al descanso"};
+            return {"Volver descanso", "Volver descanso", "— (legacy)"};
         case ScreenMode::BONSAI_VIEW:
-            return {"-", "Nuevo (si >=700 XP)", "Volver atrás"};
+            return {"Ir a Estadísticas", "Ir a Estadísticas", "— (legacy)"};
         case ScreenMode::TASKS:
-            return {"Deslizar tarea", "Hecha / Pendiente", "Volver a Inicio"};
+            return {"Siguiente fila", "Marcar / Acción", "Volver Menú (opc.)"};
         case ScreenMode::POMODORO_EDIT:
-            return {"Subir valor / Perfil", "Siguiente / Empezar", "Guardar y volver"};
+            return {"Volver Ajustes", "Volver Ajustes", "— (legacy)"};
         case ScreenMode::DEADLINES:
-            return {"Deslizar entrega", "Empezar Pomodoro", "Volver al Menú"};
+            return {"Siguiente fila", "Volver (en ← Volver)", "Volver Menú (opc.)"};
         case ScreenMode::STATS:
-            return {"Ver Mi Bonsái", "Ver Mi Bonsái", "Volver al Menú"};
+            return {"Volver / Replantar", "Ejecutar opción", "Volver Menú (opc.)"};
         case ScreenMode::WEB_CONFIG:
-            return {"QR Wi-Fi / Portal", "Cerrar Portal Web", "Salir (Cerrar Web)"};
+            return {"Cambiar QR (IP/.loc)", "Cerrar Portal Web", "— (0ms 1x)"};
         case ScreenMode::HIBERNATE:
-            return {"Despertar a Inicio", "Empezar Pomodoro", "Despertar a Inicio"};
+            return {"Despertar a Inicio", "Empezar Pomodoro", "— (0ms 1x)"};
     }
     return {"-", "-", "-"};
 }
@@ -274,6 +270,10 @@ bool SimPlatform::run_nightly_sync(const std::string& wifi_ssid, const std::stri
     return ok;
 }
 
+void SimPlatform::set_button_multi_click_enabled(bool enabled) {
+    btn_fsm_.set_multi_click_enabled(enabled);
+}
+
 void SimPlatform::set_power_hint(PowerHint hint, uint32_t next_wakeup_seconds) {
     power_hint_ = hint;
     next_wakeup_sec_ = next_wakeup_seconds;
@@ -289,20 +289,15 @@ void SimPlatform::fast_forward_seconds(int64_t delta_sec) {
 
 void SimPlatform::dispatch_gesture(ButtonGesture g, AppController& app) {
     const char* gname = (g == ButtonGesture::SHORT_PRESS)  ? "1x Corta"
-                      : (g == ButtonGesture::DOUBLE_PRESS) ? "2x Doble"
-                      : (g == ButtonGesture::TRIPLE_PRESS) ? "3x Triple"
-                      : (g == ButtonGesture::QUAD_PRESS)   ? "4x Wi-Fi"
+                      : (g == ButtonGesture::DOUBLE_PRESS) ? "2x Atrás"
                       : "Larga";
     last_event_text_ = std::string("Botón PRG -> ") + gname;
     last_event_ms_ = SDL_GetTicks();
     app.on_button({ButtonId::PRG, g});
 }
 
-void SimPlatform::handle_raw_button(bool raw_down, uint32_t now_ms) {
-    if (raw_down != prg_btn_.raw_down) {
-        prg_btn_.raw_down = raw_down;
-        prg_btn_.raw_change_ms = now_ms;
-    }
+void SimPlatform::handle_raw_button(bool raw_down, uint32_t /*now_ms*/) {
+    prg_btn_.raw_down = raw_down;
 }
 
 void SimPlatform::handle_button_down(uint32_t now_ms) {
@@ -314,31 +309,9 @@ void SimPlatform::handle_button_up(uint32_t now_ms) {
 }
 
 void SimPlatform::flush_button_gestures(uint32_t now_ms, AppController& app) {
-    if (prg_btn_.raw_down != prg_btn_.is_down &&
-        (now_ms - prg_btn_.raw_change_ms >= DEBOUNCE_MS)) {
-        prg_btn_.is_down = prg_btn_.raw_down;
-        if (prg_btn_.is_down) {
-            prg_btn_.down_ms = now_ms;
-            prg_btn_.long_fired = false;
-        } else if (!prg_btn_.long_fired) {
-            prg_btn_.pending_clicks++;
-            prg_btn_.last_release_ms = now_ms;
-        }
-    }
-
-    if (prg_btn_.is_down && !prg_btn_.long_fired && (now_ms - prg_btn_.down_ms >= LONG_PRESS_MS)) {
-        prg_btn_.long_fired = true;
-        prg_btn_.pending_clicks = 0;
-        dispatch_gesture(ButtonGesture::LONG_PRESS, app);
-    }
-    if (!prg_btn_.is_down && prg_btn_.pending_clicks > 0 &&
-        (now_ms - prg_btn_.last_release_ms >= DOUBLE_CLICK_MS)) {
-        ButtonGesture g = (prg_btn_.pending_clicks >= 4) ? ButtonGesture::QUAD_PRESS
-                        : (prg_btn_.pending_clicks == 3) ? ButtonGesture::TRIPLE_PRESS
-                        : (prg_btn_.pending_clicks == 2) ? ButtonGesture::DOUBLE_PRESS
-                        : ButtonGesture::SHORT_PRESS;
-        prg_btn_.pending_clicks = 0;
-        dispatch_gesture(g, app);
+    ButtonEvent ev = btn_fsm_.tick(prg_btn_.raw_down, now_ms);
+    if (ev.gesture != ButtonGesture::NONE) {
+        dispatch_gesture(ev.gesture, app);
     }
 }
 
@@ -459,12 +432,13 @@ void SimPlatform::render_window(const AppController& app) {
                       recent ? SDL_Color{132, 232, 172, 255} : SDL_Color{146, 152, 164, 255});
 
     // Top edge physical PRG button protruding from the Heltec Wireless Paper casing
-    SDL_Rect edge = prg_btn_.is_down
+    const bool btn_down = btn_fsm_.is_debounced_down();
+    SDL_Rect edge = btn_down
         ? SDL_Rect{edge_prg_rect_.x, edge_prg_rect_.y + 4, edge_prg_rect_.w, edge_prg_rect_.h}
         : edge_prg_rect_;
-    SDL_SetRenderDrawColor(renderer_, prg_btn_.is_down ? 112 : 196,
-                           prg_btn_.is_down ? 214 : 192,
-                           prg_btn_.is_down ? 156 : 182, 255);
+    SDL_SetRenderDrawColor(renderer_, btn_down ? 112 : 196,
+                           btn_down ? 214 : 192,
+                           btn_down ? 156 : 182, 255);
     SDL_RenderFillRect(renderer_, &edge);
     SDL_SetRenderDrawColor(renderer_, 90, 88, 82, 255);
     SDL_RenderDrawRect(renderer_, &edge);
@@ -496,22 +470,22 @@ void SimPlatform::render_window(const AppController& app) {
     SingleButtonHelp help = help_for_screen(app.state().screen);
 
     // 1. Main tactile PRG simulator button (supports real press/double/hold!)
-    SDL_SetRenderDrawColor(renderer_, prg_btn_.is_down ? 64 : 44,
-                           prg_btn_.is_down ? 120 : 48,
-                           prg_btn_.is_down ? 88 : 56, 255);
+    SDL_SetRenderDrawColor(renderer_, btn_down ? 64 : 44,
+                           btn_down ? 120 : 48,
+                           btn_down ? 88 : 56, 255);
     SDL_RenderFillRect(renderer_, &main_prg_rect_);
     SDL_SetRenderDrawColor(renderer_, 120, 214, 158, 255);
     SDL_RenderDrawRect(renderer_, &main_prg_rect_);
     draw_overlay_text(main_prg_rect_.x + 14, main_prg_rect_.y + 12, "BOTÓN PRG (IO0)", 1, {120, 214, 158, 255});
     draw_overlay_text(main_prg_rect_.x + 14, main_prg_rect_.y + 28, "Clic o [Espacio]", 1, {235, 238, 244, 255});
-    draw_overlay_text(main_prg_rect_.x + 14, main_prg_rect_.y + 42, "1x / 2x / Mantener", 1, {160, 168, 180, 255});
+    draw_overlay_text(main_prg_rect_.x + 14, main_prg_rect_.y + 42, "1x / Mantener / 2x*", 1, {160, 168, 180, 255});
 
     // Hold progress bar inside main PRG button
     SDL_Rect bar_bg{main_prg_rect_.x + 12, main_prg_rect_.y + 58, main_prg_rect_.w - 24, 6};
     SDL_SetRenderDrawColor(renderer_, 60, 66, 76, 255);
     SDL_RenderFillRect(renderer_, &bar_bg);
-    if (prg_btn_.is_down) {
-        float prog = std::min(1.0f, static_cast<float>(now_ms - prg_btn_.down_ms) / static_cast<float>(LONG_PRESS_MS));
+    const float prog = btn_fsm_.hold_progress(now_ms);
+    if (prog > 0.0f) {
         SDL_Rect bar_fg{bar_bg.x, bar_bg.y, static_cast<int>(bar_bg.w * prog), bar_bg.h};
         SDL_SetRenderDrawColor(renderer_, 120, 214, 158, 255);
         SDL_RenderFillRect(renderer_, &bar_fg);
@@ -532,9 +506,9 @@ void SimPlatform::render_window(const AppController& app) {
         draw_overlay_text(r.x + 10, r.y + 54, "(clic para probar)", 1, {132, 140, 154, 255});
     };
 
-    draw_gesture_card(g1_rect_, "1x  NAVEGAR / MOVER", help.short_act,  {120, 214, 158, 255});
-    draw_gesture_card(gL_rect_, "L   ENTRAR (0.75s)",  help.long_act,   {238, 192, 118, 255});
-    draw_gesture_card(g2_rect_, "2x  SALIR / ATRÁS",   help.double_act, {132, 184, 242, 255});
+    draw_gesture_card(g1_rect_, "1x  MOVER / PAUSAR",  help.short_act,  {120, 214, 158, 255});
+    draw_gesture_card(gL_rect_, "L   CONFIRMAR (0.85s)", help.long_act, {238, 192, 118, 255});
+    draw_gesture_card(g2_rect_, "2x  ATRÁS (OPC.)",    help.double_act, {132, 184, 242, 255});
 
     // 3. Quick time-skip buttons
     auto draw_mini = [&](const SDL_Rect& r, const char* label) {
@@ -561,7 +535,7 @@ void SimPlatform::render_window(const AppController& app) {
     draw_overlay_text(26, 534, line1, 1, {205, 210, 218, 255});
 
     if (http_.is_running()) {
-        draw_overlay_text(26, 556, "Portal Web Local activo -> " + http_.url() + "   (Pulsa [W], L o 2x para cerrar)",
+        draw_overlay_text(26, 556, "Portal Web Local activo -> " + http_.url() + "   (Pulsa [W] o L para cerrar)",
                           1, {132, 232, 172, 255});
     } else {
         char line2[140];

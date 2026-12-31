@@ -176,6 +176,7 @@ void SimHttpServer::handle_client(int client_fd, AppController& app) {
     bool has_content_length = false;
     bool is_chunked = false;
     std::string header_x_fp;
+    std::string header_x_fp_pin;
     std::string header_content_type;
     std::string header_origin;
     std::string header_host;
@@ -232,6 +233,8 @@ void SimHttpServer::handle_client(int client_fd, AppController& app) {
                             }
                         } else if (name == "x-focuspaper") {
                             header_x_fp = val;
+                        } else if (name == "x-focuspaper-pin") {
+                            header_x_fp_pin = val;
                         } else if (name == "content-type") {
                             header_content_type = to_lower_ascii(val);
                         } else if (name == "origin") {
@@ -271,14 +274,15 @@ void SimHttpServer::handle_client(int client_fd, AppController& app) {
     size_t qpos = path.find('?');
     if (qpos != std::string::npos) path = path.substr(0, qpos);
 
+    RequestMeta meta;
+    meta.x_focuspaper = header_x_fp;
+    meta.origin = header_origin;
+    meta.host = header_host;
+    meta.content_type = header_content_type;
+    meta.pin = header_x_fp_pin;
+
     if (method == "POST") {
-        bool csrf_ok = (header_x_fp == "1");
-        if (!csrf_ok) {
-            bool is_json = (header_content_type.rfind("application/json", 0) == 0);
-            bool same_origin = (!header_origin.empty() && !header_host.empty() &&
-                                header_origin == ("http://" + header_host));
-            csrf_ok = (is_json && same_origin);
-        }
+        bool csrf_ok = WebApi::validate_post_csrf(meta);
         if (!csrf_ok) {
             send_response(client_fd, {403, "application/json; charset=utf-8",
                                       "{\"ok\":false,\"error\":\"forbidden\"}"});
@@ -298,6 +302,6 @@ void SimHttpServer::handle_client(int client_fd, AppController& app) {
     }
 
     std::string body = raw.substr(header_end + 4, content_length);
-    HttpResponse res = WebApi::handle_request(app, method, path, body);
+    HttpResponse res = WebApi::handle_request(app, method, path, body, meta);
     send_response(client_fd, res, method == "HEAD");
 }
